@@ -2,69 +2,98 @@ name: build-packages
 
 on:
   workflow_dispatch:
+    inputs:
+      build_from_source:
+        description: Build concord-core from source instead of using the prebuilt release binary
+        type: boolean
+        default: false
+      concord_ref:
+        description: Git ref (tag/branch/commit) of concord-net/concord when build_from_source is true
+        type: string
+        default: v0.1.1+3
 
 jobs:
   build:
     name: ${{ matrix.arch }}-${{ matrix.branch }} build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         arch:
-          - arm_cortex-a5_vfpv4
-          - arm_cortex-a7_neon-vfpv4
-          - arm_cortex-a8_vfpv3
-          - arm_cortex-a9
-          - arm_cortex-a9_vfpv3-d16
-          - arm_cortex-a9_neon
-          - arm_cortex-a15_neon-vfpv4
           - aarch64_cortex-a53
-          - aarch64_cortex-a72
-          - aarch64_cortex-a76
-          - aarch64_generic
-          - mips_24kc
-          - mips_4kec
-          - mips_mips32
-          - mipsel_24kc
-          - mipsel_24kc_24kf
-          - mipsel_74kc
-          - mipsel_mips32
-          - mips64_octeonplus
-          - riscv64_riscv64
-          - riscv64_generic
-          - loongarch64_generic
-          - i386_pentium4
-          - x86_64
         branch:
           - openwrt-24.10
-          - openwrt-25.12
-          - SNAPSHOT
-        exclude:
-          - arch: mips_4kec
-            branch: openwrt-25.12
-          - arch: mips_4kec
-            branch: SNAPSHOT
-          - arch: riscv64_riscv64
-            branch: openwrt-25.12
-          - arch: riscv64_riscv64
-            branch: SNAPSHOT
-          - arch: riscv64_generic
-            branch: openwrt-24.10
 
     steps:
       - name: checkout
         uses: actions/checkout@v6
 
+      - name: build concord from source
+        if: ${{ inputs.build_from_source }}
+        shell: bash
+        env:
+          CONCORD_REF: ${{ inputs.concord_ref || 'v0.1.1+3' }}
+          OPENWRT_ARCH: ${{ matrix.arch }}
+          JEMALLOC_SYS_WITH_LG_PAGE: "12"
+        run: |
+          set -euo pipefail
+
+          case "$OPENWRT_ARCH" in
+            aarch64_*)
+              TARGET="aarch64-unknown-linux-musl"
+              MUSL_CROSS_SHA256="7bf54ef24ecbca3f418e6b74ddc055e3a23b2cbf31ffc0b9a25775189df344ad"
+              ;;
+            x86_64)
+              TARGET="x86_64-unknown-linux-musl"
+              MUSL_CROSS_SHA256="faeaf3c7c377cb4351490988d9a1c8fed7d403a5b8066e5103af5d4dd96450fe"
+              ;;
+            *)
+              echo "Unsupported architecture for Concord source build: $OPENWRT_ARCH" >&2
+              exit 1
+              ;;
+          esac
+
+          mkdir -p "$RUNNER_TEMP/musl-cross"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/musl-cross/tools.tar.xz" \
+            "https://github.com/cross-tools/musl-cross/releases/download/20261001/${TARGET}.tar.xz"
+          echo "${MUSL_CROSS_SHA256}  $RUNNER_TEMP/musl-cross/tools.tar.xz" | sha256sum -c -
+          tar -xf "$RUNNER_TEMP/musl-cross/tools.tar.xz" -C "$RUNNER_TEMP/musl-cross"
+          export PATH="$RUNNER_TEMP/musl-cross/${TARGET}/bin:$PATH"
+
+          key="${TARGET//-/_}"
+          KEY="${key^^}"
+          export "CC_${key}=${TARGET}-gcc"
+          export "CXX_${key}=${TARGET}-g++"
+          export "AR_${key}=${TARGET}-ar"
+          export "BINDGEN_EXTRA_CLANG_ARGS_${key}=--sysroot=$RUNNER_TEMP/musl-cross/${TARGET}/${TARGET}/sysroot"
+          export "CARGO_TARGET_${KEY}_LINKER=${TARGET}-gcc"
+          export "CARGO_TARGET_${KEY}_RUSTFLAGS=-Ctarget-feature=-crt-static"
+
+          mkdir -p "$RUNNER_TEMP/concord-src"
+          cd "$RUNNER_TEMP/concord-src"
+          git init
+          git remote add origin https://github.com/concord-net/concord.git
+          git fetch --depth 1 origin "$CONCORD_REF"
+          git checkout --detach FETCH_HEAD
+
+          rustup target add "$TARGET"
+          cargo build --release --locked --target "$TARGET" -p concord-desktop --features jemalloc
+
+          CONCORD_LOCAL_BIN="$GITHUB_WORKSPACE/concord-core/local-bin/concord"
+          install -Dm755 "target/${TARGET}/release/concord" "$CONCORD_LOCAL_BIN"
+          file "$CONCORD_LOCAL_BIN"
+          sha256sum "$CONCORD_LOCAL_BIN"
+
       - name: build
         uses: openwrt/gh-action-sdk@main
         env:
           ARCH: ${{ matrix.arch }}-${{ matrix.branch }}
-          FEEDNAME: nikki
-          PACKAGES: mihomo-alpha mihomo-meta nikki luci-app-nikki
+          FEEDNAME: nikkic
+          PACKAGES: concord-core nikkic luci-app-nikkic
           NO_REFRESH_CHECK: true
 
       - name: upload
         uses: actions/upload-artifact@v7
         with:
-          name: nikki_${{ matrix.arch }}-${{ matrix.branch }}
-          path: bin/packages/${{ matrix.arch }}/nikki
+          name: nikkic_${{ matrix.arch }}-${{ matrix.branch }}
+          path: bin/packages/${{ matrix.arch }}/nikkic

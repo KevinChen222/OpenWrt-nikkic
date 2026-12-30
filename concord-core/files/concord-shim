@@ -1,0 +1,130 @@
+#!/bin/sh
+# POSIX / BusyBox sh wrapper translating nikkic CLI calls to Concord CLI.
+
+CONCORD_BIN="${CONCORD_BIN:-/usr/libexec/nikkic/concord}"
+
+normalize_bytes() {
+	val="$1"
+	case "$val" in
+		*[!0-9]*)
+			num="${val%%[!0-9]*}"
+			unit="${val#"$num"}"
+			if [ -z "$num" ]; then
+				printf '%s\n' "$val"
+				return 0
+			fi
+			while [ "${num#0}" != "$num" ] && [ -n "${num#0}" ]; do
+				num="${num#0}"
+			done
+			case "$unit" in
+				b|B)
+					printf '%s\n' "$num"
+					;;
+				k|K|kb|KB|kB|Kb|kib|KiB|KIB)
+					printf '%s\n' "$((num * 1024))"
+					;;
+				m|M|mb|MB|mB|Mb|mib|MiB|MIB)
+					printf '%s\n' "$((num * 1048576))"
+					;;
+				g|G|gb|GB|gB|Gb|gib|GiB|GIB)
+					printf '%s\n' "$((num * 1073741824))"
+					;;
+				*)
+					printf '%s\n' "$val"
+					;;
+			esac
+			;;
+		*)
+			printf '%s\n' "$val"
+			;;
+	esac
+}
+
+usage() {
+	printf '%s\n' "Usage: concord-shim [-v|--version] | [-d <dir> [-t] [-c|-f <config>]]" >&2
+}
+
+mode="run"
+dir=""
+config=""
+
+if [ "$#" -eq 0 ]; then
+	usage
+	exit 2
+fi
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		-v|--version)
+			ver="$("$CONCORD_BIN" --version)" || exit $?
+			ver="${ver#Concord }"
+			ver="${ver#v}"
+			printf 'Concord v%s\n' "$ver"
+			exit 0
+			;;
+		-t)
+			mode="test"
+			shift
+			;;
+		-d)
+			if [ "$#" -lt 2 ]; then
+				printf '%s\n' "concord-shim: -d requires a directory" >&2
+				exit 2
+			fi
+			dir="$2"
+			shift 2
+			;;
+		-d?*)
+			dir="${1#-d}"
+			shift
+			;;
+		-c|-f)
+			if [ "$#" -lt 2 ]; then
+				printf '%s\n' "concord-shim: $1 requires a config path" >&2
+				exit 2
+			fi
+			config="$2"
+			shift 2
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		*)
+			printf '%s\n' "concord-shim: unsupported argument: $1" >&2
+			usage
+			exit 2
+			;;
+	esac
+done
+
+if [ "$mode" = "test" ]; then
+	if [ -n "$config" ]; then
+		cfg="$config"
+	elif [ -n "$dir" ]; then
+		cfg="$dir/config.yaml"
+	else
+		printf '%s\n' "concord-shim: -t requires -d <dir> or -c <config>" >&2
+		exit 2
+	fi
+	# Concord -t strictly rejects -d; only pass -c <config>.
+	exec "$CONCORD_BIN" -t -c "$cfg"
+fi
+
+if [ -z "$dir" ]; then
+	printf '%s\n' "concord-shim: run mode requires -d <dir>" >&2
+	exit 2
+fi
+
+if [ -n "$config" ]; then
+	cfg="$config"
+else
+	cfg="$dir/config.yaml"
+fi
+
+if [ -n "${CONCORD_MEMORY_LIMIT:-}" ]; then
+	mem_limit="$(normalize_bytes "$CONCORD_MEMORY_LIMIT")"
+	exec "$CONCORD_BIN" run -d "$dir" -c "$cfg" --memory-limit "$mem_limit"
+fi
+
+exec "$CONCORD_BIN" run -d "$dir" -c "$cfg"
