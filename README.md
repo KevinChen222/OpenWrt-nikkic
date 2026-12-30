@@ -1,8 +1,8 @@
-![GitHub License](https://img.shields.io/github/license/nikkinikki-org/OpenWrt-nikki?style=for-the-badge&logo=github) ![GitHub Tag](https://img.shields.io/github/v/release/nikkinikki-org/OpenWrt-nikki?style=for-the-badge&logo=github) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/nikkinikki-org/OpenWrt-nikki/total?style=for-the-badge&logo=github) ![GitHub Repo stars](https://img.shields.io/github/stars/nikkinikki-org/OpenWrt-nikki?style=for-the-badge&logo=github) [![Telegram](https://img.shields.io/badge/Telegram-gray?style=for-the-badge&logo=telegram)](https://t.me/nikkinikki_org)
+![GitHub License](https://img.shields.io/github/license/KevinChen222/OpenWrt-nikkic?style=for-the-badge&logo=github) ![GitHub Tag](https://img.shields.io/github/v/release/KevinChen222/OpenWrt-nikkic?style=for-the-badge&logo=github) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/KevinChen222/OpenWrt-nikkic/total?style=for-the-badge&logo=github) ![GitHub Repo stars](https://img.shields.io/github/stars/KevinChen222/OpenWrt-nikkic?style=for-the-badge&logo=github)
 
 English | [中文](README.zh.md)
 
-# Nikki
+# Nikkic
 
 Transparent Proxy with Mihomo on OpenWrt.
 
@@ -28,7 +28,7 @@ Transparent Proxy with Mihomo on OpenWrt.
 
 ```shell
 # only needs to be run once
-wget -O - https://github.com/nikkinikki-org/OpenWrt-nikki/raw/refs/heads/main/feed.sh | ash
+wget -O - https://github.com/KevinChen222/OpenWrt-nikkic/raw/refs/heads/main/feed.sh | ash
 ```
 
 2. Install
@@ -36,30 +36,30 @@ wget -O - https://github.com/nikkinikki-org/OpenWrt-nikki/raw/refs/heads/main/fe
 ```shell
 # you can install from shell or `Software` menu in LuCI
 # for opkg
-opkg install nikki
-opkg install luci-app-nikki
-opkg install luci-i18n-nikki-zh-cn
+opkg install nikkic
+opkg install luci-app-nikkic
+opkg install luci-i18n-nikkic-zh-cn
 # for apk
-apk add nikki
-apk add luci-app-nikki
-apk add luci-i18n-nikki-zh-cn
+apk add nikkic
+apk add luci-app-nikkic
+apk add luci-i18n-nikkic-zh-cn
 ```
 
 ### B. Install From Release
 
 ```shell
-wget -O - https://github.com/nikkinikki-org/OpenWrt-nikki/raw/refs/heads/main/install.sh | ash
+wget -O - https://github.com/KevinChen222/OpenWrt-nikkic/raw/refs/heads/main/install.sh | ash
 ```
 
 ## Uninstall & Reset
 
 ```shell
-wget -O - https://github.com/nikkinikki-org/OpenWrt-nikki/raw/refs/heads/main/uninstall.sh | ash
+wget -O - https://github.com/KevinChen222/OpenWrt-nikkic/raw/refs/heads/main/uninstall.sh | ash
 ```
 
 ## How To Use
 
-See [Wiki](https://github.com/nikkinikki-org/OpenWrt-nikki/wiki)
+See [Wiki](https://github.com/KevinChen222/OpenWrt-nikkic/wiki)
 
 ## How does it work
 
@@ -75,15 +75,15 @@ Note that the steps above may change base on config.
 
 ```shell
 # add feed
-echo "src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main" >> "feeds.conf.default"
+echo "src-git nikkic https://github.com/KevinChen222/OpenWrt-nikkic.git;main" >> "feeds.conf.default"
 # update & install feeds
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 # make package
-make package/luci-app-nikki/compile
+make package/luci-app-nikkic/compile
 ```
 
-The package files will be found under `bin/packages/your_architecture/nikki`.
+The package files will be found under `bin/packages/your_architecture/nikkic`.
 
 ## Dependencies
 
@@ -100,9 +100,10 @@ The package files will be found under `bin/packages/your_architecture/nikki`.
 
 ## Contributors
 
-[![Contributors](https://contrib.rocks/image?repo=nikkinikki-org/OpenWrt-nikki)](https://github.com/nikkinikki-org/OpenWrt-nikki/graphs/contributors)
+[![Contributors](https://contrib.rocks/image?repo=KevinChen222/OpenWrt-nikkic)](https://github.com/KevinChen222/OpenWrt-nikkic/graphs/contributors)
 
 ## Special Thanks
 
+- [OpenWrt-nikki](https://github.com/nikkinikki-org/OpenWrt-nikki) (Upstream)
 - [@ApoisL](https://github.com/apoiston)
 - [@xishang0128](https://github.com/xishang0128)

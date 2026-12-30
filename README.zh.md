@@ -1,8 +1,8 @@
-![GitHub License](https://img.shields.io/github/license/nikkinikki-org/OpenWrt-nikki?style=for-the-badge&logo=github) ![GitHub Tag](https://img.shields.io/github/v/release/nikkinikki-org/OpenWrt-nikki?style=for-the-badge&logo=github) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/nikkinikki-org/OpenWrt-nikki/total?style=for-the-badge&logo=github) ![GitHub Repo stars](https://img.shields.io/github/stars/nikkinikki-org/OpenWrt-nikki?style=for-the-badge&logo=github) [![Telegram](https://img.shields.io/badge/Telegram-gray?style=for-the-badge&logo=telegram)](https://t.me/nikkinikki_org)
+![GitHub License](https://img.shields.io/github/license/KevinChen222/OpenWrt-nikkic?style=for-the-badge&logo=github) ![GitHub Tag](https://img.shields.io/github/v/release/KevinChen222/OpenWrt-nikkic?style=for-the-badge&logo=github) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/KevinChen222/OpenWrt-nikkic/total?style=for-the-badge&logo=github) ![GitHub Repo stars](https://img.shields.io/github/stars/KevinChen222/OpenWrt-nikkic?style=for-the-badge&logo=github)
 
 中文 | [English](README.md)
 
-# Nikki
+# Nikkic
 
 在 OpenWrt 上使用 Mihomo 进行透明代理。
 
@@ -28,7 +28,7 @@
 
 ```shell
 # 只需运行一次
-wget -O - https://github.com/nikkinikki-org/OpenWrt-nikki/raw/refs/heads/main/feed.sh | ash
+wget -O - https://github.com/KevinChen222/OpenWrt-nikkic/raw/refs/heads/main/feed.sh | ash
 ```
 
 2. 安装
@@ -36,30 +36,30 @@ wget -O - https://github.com/nikkinikki-org/OpenWrt-nikki/raw/refs/heads/main/fe
 ```shell
 # 你可以从 shell 执行命令安装或者从 LuCI 的`软件包`菜单安装
 # for opkg
-opkg install nikki
-opkg install luci-app-nikki
-opkg install luci-i18n-nikki-zh-cn
+opkg install nikkic
+opkg install luci-app-nikkic
+opkg install luci-i18n-nikkic-zh-cn
 # for apk
-apk add nikki
-apk add luci-app-nikki
-apk add luci-i18n-nikki-zh-cn
+apk add nikkic
+apk add luci-app-nikkic
+apk add luci-i18n-nikkic-zh-cn
 ```
 
 ### B. 从发行版安装
 
 ```shell
-wget -O - https://github.com/nikkinikki-org/OpenWrt-nikki/raw/refs/heads/main/install.sh | ash
+wget -O - https://github.com/KevinChen222/OpenWrt-nikkic/raw/refs/heads/main/install.sh | ash
 ```
 
 ## 卸载并重置
 
 ```shell
-wget -O - https://github.com/nikkinikki-org/OpenWrt-nikki/raw/refs/heads/main/uninstall.sh | ash
+wget -O - https://github.com/KevinChen222/OpenWrt-nikkic/raw/refs/heads/main/uninstall.sh | ash
 ```
 
 ## 如何使用
 
-查看 [Wiki](https://github.com/nikkinikki-org/OpenWrt-nikki/wiki)
+查看 [Wiki](https://github.com/KevinChen222/OpenWrt-nikkic/wiki)
 
 ## 如何工作
 
@@ -75,15 +75,15 @@ wget -O - https://github.com/nikkinikki-org/OpenWrt-nikki/raw/refs/heads/main/un
 
 ```shell
 # 添加源
-echo "src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main" >> "feeds.conf.default"
+echo "src-git nikkic https://github.com/KevinChen222/OpenWrt-nikkic.git;main" >> "feeds.conf.default"
 # 更新并安装源
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 # 编译
-make package/luci-app-nikki/compile
+make package/luci-app-nikkic/compile
 ```
 
-编译结果可以在`bin/packages/your_architecture/nikki`内找到。
+编译结果可以在`bin/packages/your_architecture/nikkic`内找到。
 
 ## 依赖
 
@@ -100,9 +100,10 @@ make package/luci-app-nikki/compile
 
 ## 贡献者
 
-[![贡献者](https://contrib.rocks/image?repo=nikkinikki-org/OpenWrt-nikki)](https://github.com/nikkinikki-org/OpenWrt-nikki/graphs/contributors)
+[![贡献者](https://contrib.rocks/image?repo=KevinChen222/OpenWrt-nikkic)](https://github.com/KevinChen222/OpenWrt-nikkic/graphs/contributors)
 
 ## 特别感谢
 
+- [OpenWrt-nikki](https://github.com/nikkinikki-org/OpenWrt-nikki)（上游项目）
 - [@ApoisL](https://github.com/apoiston)
 - [@xishang0128](https://github.com/xishang0128)

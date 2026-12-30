@@ -1,0 +1,6 @@
+/etc/nikkic/profiles/
+/etc/nikkic/subscriptions/
+/etc/nikkic/mixin.yaml
+/etc/nikkic/run/providers/rule/
+/etc/nikkic/run/providers/proxy/
+/etc/nikkic/run/cache.db
