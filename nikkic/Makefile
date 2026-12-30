@@ -12,9 +12,9 @@ include $(INCLUDE_DIR)/package.mk
 define Package/nikkic
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=Transparent Proxy with Mihomo on OpenWrt.
+  TITLE:=Transparent Proxy with Concord on OpenWrt.
   URL:=https://github.com/KevinChen222/OpenWrt-nikkic
-  DEPENDS:=+ca-bundle +curl +yq firewall4 +ip-full +kmod-inet-diag +kmod-nft-socket +kmod-nft-tproxy +kmod-tun +kmod-dummy +mihomo
+  DEPENDS:=+ca-bundle +curl +yq +unzip +flock firewall4 +ip-full +kmod-inet-diag +kmod-nft-socket +kmod-nft-tproxy +kmod-tun +kmod-dummy +concord-core
 endef
 
 define Package/nikkic/conffiles
@@ -43,6 +43,10 @@ define Package/nikkic/install
 	$(INSTALL_BIN) $(CURDIR)/files/scripts/include.sh $(1)/etc/nikkic/scripts/include.sh
 	$(INSTALL_BIN) $(CURDIR)/files/scripts/firewall_include.sh $(1)/etc/nikkic/scripts/firewall_include.sh
 	$(INSTALL_BIN) $(CURDIR)/files/scripts/debug.sh $(1)/etc/nikkic/scripts/debug.sh
+	$(INSTALL_BIN) $(CURDIR)/files/scripts/update_dashboard.sh $(1)/etc/nikkic/scripts/update_dashboard.sh
+
+	$(INSTALL_DIR) $(1)/usr/libexec
+	$(INSTALL_BIN) $(CURDIR)/files/scripts/nikkic-safe-restart $(1)/usr/libexec/nikkic-safe-restart
 
 	$(INSTALL_BIN) $(CURDIR)/files/nftables/geoip_cn.nft $(1)/etc/nikkic/nftables/geoip_cn.nft
 	$(INSTALL_BIN) $(CURDIR)/files/nftables/geoip6_cn.nft $(1)/etc/nikkic/nftables/geoip6_cn.nft

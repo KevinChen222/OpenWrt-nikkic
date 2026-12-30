@@ -4,7 +4,7 @@
 
 enabled=`uci get nikkic.config.enabled`
 
-if [ "$enabled" == "0" ]; then
+if [ "$enabled" = "0" ]; then
 	uci set nikkic.config.enabled=1
 	uci commit nikkic
 	/etc/init.d/nikkic restart
@@ -29,9 +29,11 @@ uname -a
 \`\`\`
 `
 if [ -x "/bin/opkg" ]; then
+	opkg list-installed "concord-core"
 	opkg list-installed "nikkic"
 	opkg list-installed "luci-app-nikkic"
 elif [ -x "/usr/bin/apk" ]; then
+	apk list -I "concord-core"
 	apk list -I "nikkic"
 	apk list -I "luci-app-nikkic"
 fi
@@ -241,7 +243,7 @@ nft list table inet nikkic
 \`\`\`
 "
 
-if [ "$enabled" == "0" ]; then
+if [ "$enabled" = "0" ]; then
 	uci set nikkic.config.enabled=0
 	uci commit nikkic
 	/etc/init.d/nikkic restart

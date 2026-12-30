@@ -64,6 +64,30 @@ const callNikkicDebug = rpc.declare({
     expect: { '': {} }
 });
 
+const callNikkicUpdateDashboard = rpc.declare({
+    object: 'luci.nikkic',
+    method: 'update_dashboard',
+    expect: { '': {} }
+});
+
+const callNikkicSafeRestart = rpc.declare({
+    object: 'luci.nikkic',
+    method: 'safe_restart',
+    expect: { '': {} }
+});
+
+const callNikkicSafeRestartStatus = rpc.declare({
+    object: 'luci.nikkic',
+    method: 'safe_restart_status',
+    expect: { '': {} }
+});
+
+const callNikkicSafeRestartUnlock = rpc.declare({
+    object: 'luci.nikkic',
+    method: 'safe_restart_unlock',
+    expect: { '': {} }
+});
+
 const homeDir = '/etc/nikkic';
 const profilesDir = `${homeDir}/profiles`;
 const subscriptionsDir = `${homeDir}/subscriptions`;
@@ -145,7 +169,19 @@ return baseclass.extend({
     },
 
     updateDashboard: function () {
-        return callNikkicAPI('POST', '/upgrade/ui');
+        return callNikkicUpdateDashboard();
+    },
+
+    safeRestart: function () {
+        return callNikkicSafeRestart();
+    },
+
+    safeRestartStatus: function () {
+        return callNikkicSafeRestartStatus();
+    },
+
+    safeRestartUnlock: function () {
+        return callNikkicSafeRestartUnlock();
     },
 
     openDashboard: async function () {
@@ -156,9 +192,9 @@ return baseclass.extend({
             'secret': null
         });
         const uiName = profile['external-ui-name'];
-        const apiListen = profile['external-controller'];
+        const apiListen = profile['external-controller'] || uci.get('nikkic', 'mixin', 'api_listen');
         const apiTLSListen = profile['external-controller-tls'];
-        const apiSecret = profile['secret'] ?? '';
+        const apiSecret = profile['secret'] ?? uci.get('nikkic', 'mixin', 'api_secret') ?? '';
         if (!apiListen && !apiTLSListen) {
             return Promise.reject('API has not been configured');
         }

@@ -34,6 +34,8 @@ HIJACK_UT="$UCODE_DIR/hijack.ut"
 SH_DIR="$HOME_DIR/scripts"
 INCLUDE_SH="$SH_DIR/include.sh"
 FIREWALL_INCLUDE_SH="$SH_DIR/firewall_include.sh"
+UPDATE_DASHBOARD_SH="$SH_DIR/update_dashboard.sh"
+SAFE_RESTART_BIN="/usr/libexec/nikkic-safe-restart"
 
 # nftables
 NFT_DIR="$HOME_DIR/nftables"

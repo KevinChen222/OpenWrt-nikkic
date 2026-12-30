@@ -5,6 +5,68 @@
 import { access, popen, writefile } from 'fs';
 import { get_users, get_groups, get_cgroups, load_profile, shellquote } from '/etc/nikkic/ucode/include.uc';
 
+const SAFE_RESTART_BIN = '/usr/libexec/nikkic-safe-restart';
+
+function run_safe_restart(subcmd) {
+	if (!access(SAFE_RESTART_BIN, 'x')) {
+		return {
+			supported: false,
+			ok: false,
+			conflict: false,
+			exit_code: 127,
+			state: 'idle',
+			phase: 'idle',
+			killswitch_active: false,
+			auto_unlocked: false,
+			message: '',
+			error: 'nikkic-safe-restart binary not found',
+			log_tail: ''
+		};
+	}
+	const process = popen(`${SAFE_RESTART_BIN} ${subcmd} 2>/dev/null`);
+	if (!process) {
+		return {
+			supported: false,
+			ok: false,
+			conflict: false,
+			exit_code: 127,
+			state: 'failed',
+			phase: 'failed',
+			killswitch_active: false,
+			auto_unlocked: false,
+			message: '',
+			error: 'Failed to execute nikkic-safe-restart',
+			log_tail: ''
+		};
+	}
+	const raw = trim(process.read('all') ?? '');
+	const rc = process.close();
+	let data = null;
+	if (length(raw) > 0) {
+		try {
+			data = json(raw);
+		} catch (e) {
+			data = null;
+		}
+	}
+	if (type(data) != 'object') {
+		data = {
+			supported: true,
+			state: 'failed',
+			phase: 'failed',
+			killswitch_active: false,
+			auto_unlocked: false,
+			message: '',
+			error: length(raw) > 0 ? raw : `nikkic-safe-restart ${subcmd} exited with code ${rc}`,
+			log_tail: ''
+		};
+	}
+	data.ok = (rc == 0);
+	data.conflict = (rc == 49);
+	data.exit_code = rc;
+	return data;
+}
+
 const methods = {
 	version: {
 		call: function() {
@@ -13,20 +75,20 @@ const methods = {
 			if (system('command -v opkg') == 0) {
 				process = popen('opkg list-installed luci-app-nikkic | cut -d " " -f 3');
 				if (process) {
-					app = trim(process.read('all'));
+					app = trim(process.read('all') ?? '');
 					process.close();
 				}
 			} else if (system('command -v apk') == 0) {
 				process = popen('apk list -I luci-app-nikkic | cut -d " " -f 1 | cut -d "-" -f 4');
 				if (process) {
-					app = trim(process.read('all'));
+					app = trim(process.read('all') ?? '');
 					process.close();
 				}
 			}
 			let core = '';
-			process = popen('mihomo -v | grep Mihomo | cut -d " " -f 3');
+			process = popen('/usr/libexec/nikkic/concord-shim -v 2>/dev/null');
 			if (process) {
-				core = trim(process.read('all'));
+				core = trim(process.read('all') ?? '');
 				process.close();
 			}
 			return { app: app, core: core };
@@ -105,6 +167,42 @@ const methods = {
 		call: function() {
 			const success = system('/etc/nikkic/scripts/debug.sh > /var/log/nikkic/debug.log') == 0;
 			return { success: success };
+		}
+	},
+	safe_restart: {
+		call: function() {
+			return run_safe_restart('start');
+		}
+	},
+	safe_restart_status: {
+		call: function() {
+			return run_safe_restart('status');
+		}
+	},
+	safe_restart_unlock: {
+		call: function() {
+			return run_safe_restart('unlock');
+		}
+	},
+	update_dashboard: {
+		call: function() {
+			const process = popen('/etc/init.d/nikkic update_dashboard 2>&1');
+			if (!process) {
+				return {
+					ok: false,
+					success: false,
+					exit_code: 127,
+					output: 'Failed to execute /etc/init.d/nikkic update_dashboard'
+				};
+			}
+			const output = trim(process.read('all') ?? '');
+			const rc = process.close();
+			return {
+				ok: rc == 0,
+				success: rc == 0,
+				exit_code: rc,
+				output: output
+			};
 		}
 	}
 };

@@ -6,17 +6,57 @@ import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { uci_bool, uci_int, uci_array, trim_all } from '/etc/nikkic/ucode/include.uc';
 
-const uci = cursor();
-const ubus = connect();
+const minimal = index(ARGV, '--minimal') >= 0;
 
+function is_safe_ui_path(p) {
+	if (type(p) != 'string' || length(p) == 0) {
+		return false;
+	}
+	if (p == '.' || p == '..' || substr(p, 0, 1) == '/') {
+		return false;
+	}
+	if (!match(p, /^[A-Za-z0-9._\/-]+$/)) {
+		return false;
+	}
+	for (let seg in split(p, '/')) {
+		if (seg == '' || seg == '.' || seg == '..') {
+			return false;
+		}
+	}
+	return true;
+}
+
+const uci = cursor();
 const config = {};
 
+const ui_path = uci.get('nikkic', 'mixin', 'ui_path');
+
+if (minimal) {
+	config['external-controller'] = uci.get('nikkic', 'mixin', 'api_listen');
+	config['secret'] = uci.get('nikkic', 'mixin', 'api_secret');
+	if (is_safe_ui_path(ui_path)) {
+		config['external-ui'] = ui_path;
+	}
+	config['log-level'] = uci.get('nikkic', 'mixin', 'log_level');
+
+	print(trim_all(config) ?? {});
+	exit(0);
+}
+
+const ubus = connect();
+
 const outbound_interface = uci.get('nikkic', 'mixin', 'outbound_interface');
-const outbound_interface_status = ubus.call('network.interface', 'status', { 'interface': outbound_interface });
-const outbound_device = outbound_interface_status?.l3_device ?? outbound_interface_status?.device ?? '';
+let outbound_device = '';
+if (outbound_interface && ubus) {
+	const outbound_interface_status = ubus.call('network.interface', 'status', { 'interface': outbound_interface });
+	outbound_device = outbound_interface_status?.l3_device ?? outbound_interface_status?.device ?? '';
+}
+if (ubus) {
+	ubus.disconnect();
+}
 
 config['log-level'] = uci.get('nikkic', 'mixin', 'log_level');
-config['mode'] = uci.get('nikkic', 'mixin', 'mode');
+config['mode'] = uci.get('nikkic', 'mixin', 'routing_mode');
 config['find-process-mode'] = uci.get('nikkic', 'mixin', 'match_process');
 config['interface-name'] = outbound_device;
 config['ipv6'] = uci_bool(uci.get('nikkic', 'mixin', 'ipv6'));
@@ -26,15 +66,10 @@ config['disable-keep-alive'] = uci_bool(uci.get('nikkic', 'mixin', 'disable_tcp_
 config['keep-alive-idle'] = uci_int(uci.get('nikkic', 'mixin', 'tcp_keep_alive_idle'));
 config['keep-alive-interval'] = uci_int(uci.get('nikkic', 'mixin', 'tcp_keep_alive_interval'));
 
-config['external-ui'] = uci.get('nikkic', 'mixin', 'ui_path');
-config['external-ui-name'] = uci.get('nikkic', 'mixin', 'ui_name');
-config['external-ui-url'] = uci.get('nikkic', 'mixin', 'ui_url');
+if (is_safe_ui_path(ui_path)) {
+	config['external-ui'] = ui_path;
+}
 config['external-controller'] = uci.get('nikkic', 'mixin', 'api_listen');
-config['external-controller-tls'] = uci.get('nikkic', 'mixin', 'api_tls_listen');
-config['tls'] = {};
-config['tls']['certificate'] = uci.get('nikkic', 'mixin', 'api_tls_cert');
-config['tls']['private-key'] = uci.get('nikkic', 'mixin', 'api_tls_key');
-config['tls']['ech-key'] = uci.get('nikkic', 'mixin', 'api_tls_ech_key');
 config['secret'] = uci.get('nikkic', 'mixin', 'api_secret');
 
 config['allow-lan'] = uci_bool(uci.get('nikkic', 'mixin', 'allow_lan'));
@@ -57,10 +92,7 @@ if (uci_bool(uci.get('nikkic', 'mixin', 'authentication'))) {
 config['tun'] = {};
 config['tun']['enable'] = uci_bool(uci.get('nikkic', 'mixin', 'tun_enabled'));
 config['tun']['device'] = uci.get('nikkic', 'mixin', 'tun_device');
-config['tun']['stack'] = uci.get('nikkic', 'mixin', 'tun_stack');
 config['tun']['mtu'] = uci_int(uci.get('nikkic', 'mixin', 'tun_mtu'));
-config['tun']['gso'] = uci_bool(uci.get('nikkic', 'mixin', 'tun_gso'));
-config['tun']['gso-max-size'] = uci_int(uci.get('nikkic', 'mixin', 'tun_gso_max_size'));
 if (uci_bool(uci.get('nikkic', 'mixin', 'tun_dns_hijack'))) {
 	config['tun']['dns-hijack'] = uci_array(uci.get('nikkic', 'mixin', 'tun_dns_hijacks'));
 }
@@ -103,7 +135,7 @@ if (uci_bool(uci.get('nikkic', 'mixin', 'dns_nameserver'))) {
 			return;
 		}
 		push(config['dns'][section.type], ...uci_array(section.nameserver));
-	})
+	});
 }
 if (uci_bool(uci.get('nikkic', 'mixin', 'dns_proxy_server_nameserver_policy'))) {
 	config['dns']['proxy-server-nameserver-policy'] = {};
@@ -144,7 +176,7 @@ if (uci_bool(uci.get('nikkic', 'mixin', 'sniffer_sniff'))) {
 		if (!uci_bool(section.enabled)) {
 			return;
 		}
-		config['sniffer']['sniff'][section.protocol]['port'] = uci_array(section.port);
+		config['sniffer']['sniff'][section.protocol]['ports'] = uci_array(section.port);
 		config['sniffer']['sniff'][section.protocol]['override-destination'] = uci_bool(section.overwrite_destination);
 	});
 }
@@ -164,20 +196,20 @@ if (uci_bool(uci.get('nikkic', 'mixin', 'rule_provider'))) {
 				type: section.type,
 				url: section.url,
 				proxy: section.node,
-				size_limit: section.file_size_limit,
+				'size-limit': uci_int(section.file_size_limit),
 				format: section.file_format,
 				behavior: section.behavior,
-				interval: section.update_interval,
-			}
+				interval: uci_int(section.update_interval),
+			};
 		} else if (section.type == 'file') {
 			config['rule-providers'][section.name] = {
 				type: section.type,
 				path: section.file_path,
 				format: section.file_format,
 				behavior: section.behavior,
-			}
+			};
 		}
-	})
+	});
 }
 if (uci_bool(uci.get('nikkic', 'mixin', 'rule'))) {
 	config['nikkic-rules'] = [];
@@ -187,18 +219,7 @@ if (uci_bool(uci.get('nikkic', 'mixin', 'rule'))) {
 		}
 		const rule = [ section.type, section.matcher, section.node, uci_bool(section.no_resolve) ? 'no-resolve' : null ];
 		push(config['nikkic-rules'], join(',', filter(rule, (item) => item != null && item != '')));
-	})
+	});
 }
 
-const geoip_format = uci.get('nikkic', 'mixin', 'geoip_format');
-config['geodata-mode'] = geoip_format == null ? null : geoip_format == 'dat';
-config['geodata-loader'] = uci.get('nikkic', 'mixin', 'geodata_loader');
-config['geox-url'] = {};
-config['geox-url']['geosite'] = uci.get('nikkic', 'mixin', 'geosite_url');
-config['geox-url']['mmdb'] = uci.get('nikkic', 'mixin', 'geoip_mmdb_url');
-config['geox-url']['geoip'] = uci.get('nikkic', 'mixin', 'geoip_dat_url');
-config['geox-url']['asn'] = uci.get('nikkic', 'mixin', 'geoip_asn_url');
-config['geo-auto-update'] = uci_bool(uci.get('nikkic', 'mixin', 'geox_auto_update'));
-config['geo-update-interval'] = uci_int(uci.get('nikkic', 'mixin', 'geox_update_interval'));
-
-print(trim_all(config));
+print(trim_all(config) ?? {});

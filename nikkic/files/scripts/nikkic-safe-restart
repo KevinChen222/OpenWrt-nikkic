@@ -1,0 +1,1175 @@
+#!/usr/bin/ucode
+
+'use strict';
+
+import { access, chmod, mkdir, open, popen, readfile, readlink, rename, stat, unlink } from 'fs';
+import { cursor } from 'uci';
+import { connect } from 'ubus';
+
+const ENGINE_VERSION = '1.1.0';
+const KILLSWITCH_MAX_SEC = 30;
+const KILLSWITCH_WATCHDOG_SEC = 35;
+
+const STATE_DIR = '/var/run/nikkic';
+const PRIVATE_TMP_DIR = '/var/run/nikkic/tmp';
+const STATE_FILE = '/var/run/nikkic/safe-restart.json';
+const KILLSWITCH_JOB_FILE = '/var/run/nikkic/killswitch.job';
+const LOCK_FILE = '/var/lock/nikkic-safe-restart.lock';
+const KILLSWITCH_TABLE = 'nikkic_killswitch';
+const APP_LOG_PATH = '/var/log/nikkic/app.log';
+const CORE_LOG_PATH = '/var/log/nikkic/core.log';
+const RUN_DIR = '/etc/nikkic/run';
+const PROFILES_DIR = '/etc/nikkic/profiles';
+const SUBSCRIPTIONS_DIR = '/etc/nikkic/subscriptions';
+const MIXIN_FILE_PATH = '/etc/nikkic/mixin.yaml';
+const MIXIN_UC = '/etc/nikkic/ucode/mixin.uc';
+const CONCORD_BIN = '/usr/libexec/nikkic/concord';
+const SELF_BIN = '/usr/libexec/nikkic-safe-restart';
+
+const EXIT_CONFLICT = 49;
+const EXIT_PREFLIGHT_FAIL = 42;
+
+const YQ_MERGE_EXPR = '... comments="" | . as $item ireduce ({}; . * $item) | with(select(has("nikkic-proxies")); .proxies = .nikkic-proxies + (.proxies // []) | del(.nikkic-proxies)) | with(select(has("nikkic-proxy-groups")); .proxy-groups = .nikkic-proxy-groups + (.proxy-groups // []) | del(.nikkic-proxy-groups)) | with(select(has("nikkic-rules")); .rules = .nikkic-rules + (.rules // []) | del(.nikkic-rules)) | explode(.)';
+
+function get_pid() {
+	const p = readlink('/proc/self');
+	return p ? int(p) : 0;
+}
+
+function now_mono_ms() {
+	const mo = clock(true);
+	return mo[0] * 1000 + int(mo[1] / 1000000);
+}
+
+function sh_quote(s) {
+	return "'" + replace(sprintf('%s', s ?? ''), "'", "'\\''") + "'";
+}
+
+function ensure_private_tmp_dir() {
+	mkdir(STATE_DIR, 0o755);
+	mkdir(PRIVATE_TMP_DIR, 0o700);
+	chmod(PRIVATE_TMP_DIR, 0o700);
+}
+
+function write_private_file(path, content) {
+	const f = open(path, 'w', 0o600);
+	if (!f) {
+		return false;
+	}
+	f.write(content);
+	f.close();
+	chmod(path, 0o600);
+	return true;
+}
+
+function write_atomic_file(path, content, mode) {
+	mkdir(STATE_DIR, 0o755);
+	const tmp = `${path}.tmp.${get_pid()}`;
+	const f = open(tmp, 'w', mode ?? 0o644);
+	if (!f) {
+		return false;
+	}
+	f.write(content);
+	f.close();
+	chmod(tmp, mode ?? 0o644);
+	return rename(tmp, path) == true;
+}
+
+// Always close FD 9 (flock) before executing any child command so neither
+// /etc/init.d/nikkic, the watchdog, nor any subprocess can inherit and hold the lock.
+function run_quiet(cmd) {
+	return system(`exec 9>&-; ${cmd} >/dev/null 2>&1`);
+}
+
+function run_capture(cmd) {
+	const p = popen(`exec 9>&-; ${cmd}`, 'r');
+	if (!p) {
+		return { rc: 127, out: '' };
+	}
+	const out = p.read('all') ?? '';
+	const rc = p.close();
+	return { rc: rc, out: out };
+}
+
+function run_stdin_capture(cmd, input_str) {
+	ensure_private_tmp_dir();
+	const tmp = `${PRIVATE_TMP_DIR}/in.${get_pid()}.${time()}.tmp`;
+	if (!write_private_file(tmp, input_str)) {
+		return { rc: 1, out: 'Failed to create private temp input file' };
+	}
+	let res = { rc: 1, out: 'Command execution error' };
+	try {
+		res = run_capture(`${cmd} < ${sh_quote(tmp)} 2>&1`);
+	} catch (e) {
+		res = { rc: 1, out: `${e}` };
+	}
+	unlink(tmp);
+	return res;
+}
+
+function is_killswitch_active() {
+	return run_quiet(`/usr/sbin/nft list table inet ${KILLSWITCH_TABLE}`) == 0;
+}
+
+function is_job_locked() {
+	return run_quiet(`/usr/bin/flock -n ${sh_quote(LOCK_FILE)} /bin/true`) != 0;
+}
+
+function get_nikkic_service_info() {
+	let running = false;
+	let pid = 0;
+	const ubus = connect();
+	if (ubus) {
+		const res = ubus.call('service', 'list', { name: 'nikkic' });
+		ubus.disconnect();
+		const inst = res?.nikkic?.instances?.nikkic;
+		if (inst && inst.running) {
+			pid = inst.pid ? int(inst.pid) : 0;
+			if (pid > 0 && stat(`/proc/${pid}`) != null) {
+				running = true;
+			}
+		}
+	}
+	return { running: running, pid: pid };
+}
+
+function get_active_clash_secret() {
+	try {
+		const uci = cursor();
+		uci.load('nikkic');
+		return uci.get('nikkic', 'mixin', 'api_secret') ?? '';
+	} catch (e) {
+		return '';
+	}
+}
+
+function redact_text(text) {
+	if (!text) return '';
+	let s = sprintf('%s', text);
+
+	// Explicitly redact the active Clash API secret literal if set
+	const active_secret = get_active_clash_secret();
+	if (length(active_secret) > 0) {
+		s = replace(s, active_secret, '<REDACTED>');
+	}
+
+	// POSIX ERE safe (musl regcomp): no (?:...) and use [[:space:]] + callbacks
+	s = replace(s, /Bearer[[:space:]]+[A-Za-z0-9._~+\/=-]+/gi, () => 'Bearer <REDACTED>');
+	s = replace(s, /((secret|token|password|passwd|apikey|api_key|key)[[:space:]]*[:=][[:space:]]*)['"]?[^'"[:space:],}]+['"]?/gi, (m, g1) => `${g1}<REDACTED>`);
+	s = replace(s, /(https?:\/\/)[^@[:space:]\/]+@/gi, (m, g1) => `${g1}<REDACTED>@`);
+	s = replace(s, /(https?:\/\/[^[:space:]?]+)\?[^[:space:]'"]+/gi, (m, g1) => `${g1}?<REDACTED>`);
+	s = replace(s, /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g, () => '<UUID>');
+	return s;
+}
+
+function read_log_tail(max_lines_each) {
+	const n = max_lines_each ?? 20;
+	const parts = [];
+	for (let entry in [
+		{ label: 'app.log', path: APP_LOG_PATH },
+		{ label: 'core.log', path: CORE_LOG_PATH }
+	]) {
+		const res = run_capture(`tail -n ${n} ${sh_quote(entry.path)} 2>/dev/null`);
+		const txt = trim(res.out);
+		if (length(txt) > 0) {
+			push(parts, `=== ${entry.label} ===\n${redact_text(txt)}`);
+		}
+	}
+	let combined = join('\n', parts);
+	if (length(combined) > 6000) {
+		combined = substr(combined, length(combined) - 6000);
+	}
+	return combined;
+}
+
+function default_state() {
+	return {
+		supported: true,
+		engine_version: ENGINE_VERSION,
+		state: 'idle',
+		phase: 'idle',
+		killswitch_active: false,
+		auto_unlocked: false,
+		killswitch_max_sec: KILLSWITCH_MAX_SEC,
+		nikkic_running: false,
+		job_id: '',
+		started_at: 0,
+		updated_at: 0,
+		finished_at: 0,
+		elapsed_sec: 0,
+		message: '',
+		error: '',
+		log_tail: ''
+	};
+}
+
+function read_raw_state() {
+	const base = default_state();
+	const raw = readfile(STATE_FILE);
+	if (!raw) return base;
+	let parsed;
+	try {
+		parsed = json(raw);
+	} catch (e) {
+		return base;
+	}
+	if (type(parsed) != 'object') return base;
+	for (let k in keys(base)) {
+		if (exists(parsed, k) && parsed[k] != null) {
+			base[k] = parsed[k];
+		}
+	}
+	base.auto_unlocked = !!base.auto_unlocked;
+	base.killswitch_max_sec = KILLSWITCH_MAX_SEC;
+	return base;
+}
+
+function write_state(st) {
+	const now = time();
+	const svc = get_nikkic_service_info();
+	const ks = is_killswitch_active();
+	st.supported = true;
+	st.engine_version = ENGINE_VERSION;
+	st.updated_at = now;
+	st.killswitch_active = ks;
+	st.auto_unlocked = !!st.auto_unlocked;
+	st.killswitch_max_sec = KILLSWITCH_MAX_SEC;
+	st.nikkic_running = svc.running;
+	if (st.started_at > 0) {
+		const end_t = st.finished_at > 0 ? st.finished_at : now;
+		st.elapsed_sec = end_t > st.started_at ? (end_t - st.started_at) : 0;
+	} else {
+		st.elapsed_sec = 0;
+	}
+	write_atomic_file(STATE_FILE, sprintf('%J\n', st), 0o644);
+	return st;
+}
+
+function read_live_status() {
+	const st = read_raw_state();
+	const now = time();
+	const svc = get_nikkic_service_info();
+	const ks = is_killswitch_active();
+	st.supported = true;
+	st.engine_version = ENGINE_VERSION;
+	st.killswitch_active = ks;
+	st.auto_unlocked = (st.state == 'failed') ? !!st.auto_unlocked : false;
+	st.killswitch_max_sec = KILLSWITCH_MAX_SEC;
+	st.nikkic_running = svc.running;
+
+	if (st.state == 'running') {
+		if (!is_job_locked()) {
+			st.state = 'failed';
+			st.phase = 'failed';
+			st.finished_at = st.finished_at > 0 ? st.finished_at : now;
+			if (!st.error) {
+				st.error = 'Safe-restart worker exited unexpectedly';
+			}
+			st.message = ks
+				? 'Safe-restart worker exited unexpectedly; WAN kill-switch remains active (dead-man watchdog will auto-unlock if hung).'
+				: 'Safe-restart worker exited unexpectedly.';
+		}
+	}
+
+	if (st.started_at > 0) {
+		const end_t = (st.state == 'running') ? now : (st.finished_at > 0 ? st.finished_at : st.updated_at);
+		st.elapsed_sec = end_t > st.started_at ? (end_t - st.started_at) : 0;
+	} else {
+		st.elapsed_sec = 0;
+	}
+	return st;
+}
+
+function get_wan_devices() {
+	const devs = [];
+	const ubus = connect();
+	if (ubus) {
+		for (let iface in ['wan', 'wan6']) {
+			const st = ubus.call('network.interface', 'status', { interface: iface });
+			for (let cand in [st?.l3_device, st?.device]) {
+				if (type(cand) == 'string' && length(cand) > 0 && match(cand, /^[a-zA-Z0-9._-]+$/)) {
+					if (index(devs, cand) < 0) {
+						push(devs, cand);
+					}
+				}
+			}
+		}
+		ubus.disconnect();
+	}
+	if (length(devs) == 0) {
+		push(devs, 'wan');
+	}
+	return devs;
+}
+
+function build_killswitch_nft(wan_devs) {
+	const quoted = join(', ', map(wan_devs, (d) => `"${d}"`));
+	return `table inet ${KILLSWITCH_TABLE}
+flush table inet ${KILLSWITCH_TABLE}
+table inet ${KILLSWITCH_TABLE} {
+	set wan_devs {
+		type ifname
+		elements = { ${quoted} }
+	}
+
+	chain forward {
+		type filter hook forward priority filter - 10; policy accept;
+		oifname @wan_devs counter drop
+		iifname @wan_devs counter drop
+	}
+
+	chain input {
+		type filter hook input priority filter - 10; policy accept;
+		iifname != "lo" meta l4proto { tcp, udp } th dport 53 counter drop
+	}
+
+	chain output {
+		type filter hook output priority filter - 10; policy accept;
+		oifname @wan_devs socket cgroupv2 level 2 "services/nikkic" counter accept
+		oifname @wan_devs counter drop
+	}
+}
+`;
+}
+
+function parse_listen_port(listen_str) {
+	if (type(listen_str) == 'int') return listen_str > 0 ? listen_str : 0;
+	if (type(listen_str) != 'string' || length(listen_str) == 0) return 0;
+	const idx = rindex(listen_str, ':');
+	if (idx < 0) return 0;
+	return int(substr(listen_str, idx + 1));
+}
+
+function find_listener(listeners, name, expected_type) {
+	if (type(listeners) != 'array') return null;
+	for (let l in listeners) {
+		if (l?.name == name && l?.type == expected_type) {
+			return l;
+		}
+	}
+	return null;
+}
+
+function synthesize_preflight_yaml(uci, profile_path, tmp_cfg, core_only, proxy_enabled, mixin_mode) {
+	const raw = readfile(profile_path);
+	if (!raw) {
+		return { ok: false, error: `Profile file not found or unreadable: ${profile_path}` };
+	}
+	if (!write_private_file(tmp_cfg, raw)) {
+		return { ok: false, error: 'Failed to create private preflight config file.' };
+	}
+
+	if (core_only) {
+		return { ok: true, error: '' };
+	}
+
+	const q_cfg = sh_quote(tmp_cfg);
+	const mixin_file_content = uci.get('nikkic', 'mixin', 'mixin_file_content') == '1';
+	const use_mixin_file = mixin_file_content && access(MIXIN_FILE_PATH, 'r');
+
+	if (mixin_mode == 'full' || mixin_mode != 'off') {
+		const is_full = (mixin_mode == 'full');
+		if (is_full) {
+			const del_rules = [
+				['authentication', 'del(.authentication)'],
+				['tun_dns_hijack', 'del(.tun.dns-hijack)'],
+				['fake_ip_filter', 'del(.dns.fake-ip-filter)'],
+				['hosts', 'del(.hosts)'],
+				['dns_nameserver', 'del(.dns.default-nameserver) | del(.dns.proxy-server-nameserver) | del(.dns.direct-nameserver) | del(.dns.nameserver) | del(.dns.fallback)'],
+				['dns_nameserver_policy', 'del(.dns.nameserver-policy)'],
+				['sniffer_force_domain_name', 'del(.sniffer.force-domain)'],
+				['sniffer_ignore_domain_name', 'del(.sniffer.skip-domain)'],
+				['sniffer_sniff', 'del(.sniffer.sniff)']
+			];
+			for (let item in del_rules) {
+				if (uci.get('nikkic', 'mixin', item[0]) == '1') {
+					const dres = run_capture(`yq -M -i ${sh_quote(item[1])} ${q_cfg} 2>&1`);
+					if (dres.rc != 0) {
+						return { ok: false, error: `Failed to apply full mixin deletion (${item[0]}): ${trim(redact_text(dres.out))}` };
+					}
+				}
+			}
+		}
+		const mixin_cmd = is_full
+			? `ucode -S ${sh_quote(MIXIN_UC)} 2>&1`
+			: `ucode -S ${sh_quote(MIXIN_UC)} --minimal 2>&1`;
+		const uc_res = run_capture(mixin_cmd);
+		if (uc_res.rc != 0) {
+			return { ok: false, error: `Failed to render ${is_full ? 'full' : 'minimal'} mixin: ${trim(redact_text(uc_res.out))}` };
+		}
+		const tmp_mixin_json = `${tmp_cfg}.mixin.json`;
+		const tmp_mixin_yaml = `${tmp_cfg}.mixin.yaml`;
+		if (!write_private_file(tmp_mixin_json, uc_res.out)) {
+			return { ok: false, error: 'Failed to write private mixin temp file.' };
+		}
+		const conv_res = run_capture(`yq -M -p json -o yaml ${sh_quote(tmp_mixin_json)} 2>&1`);
+		unlink(tmp_mixin_json);
+		if (conv_res.rc != 0) {
+			return { ok: false, error: `Failed to convert mixin JSON to YAML: ${trim(redact_text(conv_res.out))}` };
+		}
+		if (!write_private_file(tmp_mixin_yaml, conv_res.out)) {
+			return { ok: false, error: 'Failed to write private mixin YAML temp file.' };
+		}
+		const files_arg = use_mixin_file
+			? `${q_cfg} ${sh_quote(MIXIN_FILE_PATH)} ${sh_quote(tmp_mixin_yaml)}`
+			: `${q_cfg} ${sh_quote(tmp_mixin_yaml)}`;
+		const mres = run_capture(`yq -M -i eval-all ${sh_quote(YQ_MERGE_EXPR)} ${files_arg} 2>&1`);
+		unlink(tmp_mixin_yaml);
+		if (mres.rc != 0) {
+			return { ok: false, error: `Failed to merge ${is_full ? 'full' : 'minimal'} mixin: ${trim(redact_text(mres.out))}` };
+		}
+	}
+
+	if (proxy_enabled) {
+		if (run_quiet(`yq -M -e 'has("tun")' ${q_cfg}`) == 0) {
+			const tres = run_capture(`yq -M -i '(.tun) |= (.auto-route = false | .auto-redirect = false | .auto-detect-interface = false)' ${q_cfg} 2>&1`);
+			if (tres.rc != 0) {
+				return { ok: false, error: `Failed to apply TUN safety fallback: ${trim(redact_text(tres.out))}` };
+			}
+		}
+		if (run_quiet(`yq -M -e 'has("listeners")' ${q_cfg}`) == 0) {
+			const lres = run_capture(`yq -M -i '(.listeners[] | select(.type == "tun")) |= (.auto-route = false | .auto-redirect = false | .auto-detect-interface = false)' ${q_cfg} 2>&1`);
+			if (lres.rc != 0) {
+				return { ok: false, error: `Failed to apply TUN listener safety fallback: ${trim(redact_text(lres.out))}` };
+			}
+		}
+	}
+
+	return { ok: true, error: '' };
+}
+
+function run_preflight() {
+	const uci = cursor();
+	uci.load('nikkic');
+
+	const enabled = uci.get('nikkic', 'config', 'enabled');
+	if (enabled != '1') {
+		return { ok: false, error: 'Nikkic is disabled in UCI (nikkic.config.enabled != 1).' };
+	}
+	if (!access(CONCORD_BIN, 'x')) {
+		return { ok: false, error: `Concord binary is not executable (${CONCORD_BIN}).` };
+	}
+
+	const profile_spec = uci.get('nikkic', 'config', 'profile') ?? '';
+	const colon = index(profile_spec, ':');
+	if (colon < 0) {
+		return { ok: false, error: 'No valid nikkic profile selected in UCI.' };
+	}
+	const profile_type = substr(profile_spec, 0, colon);
+	const profile_id = substr(profile_spec, colon + 1);
+
+	let profile_path = '';
+	if (profile_type == 'file') {
+		profile_path = `${PROFILES_DIR}/${profile_id}`;
+	} else if (profile_type == 'subscription') {
+		profile_path = `${SUBSCRIPTIONS_DIR}/${profile_id}.yaml`;
+	} else {
+		return { ok: false, error: `Unsupported profile type: ${profile_type}` };
+	}
+
+	if (!access(profile_path, 'r')) {
+		return { ok: false, error: `Profile file not found or unreadable: ${profile_path}` };
+	}
+
+	const core_only = uci.get('nikkic', 'config', 'core_only') == '1';
+	const proxy_enabled = uci.get('nikkic', 'proxy', 'enabled') == '1';
+	const ipv4_dns_hijack = uci.get('nikkic', 'proxy', 'ipv4_dns_hijack') == '1';
+	const ipv6_dns_hijack = uci.get('nikkic', 'proxy', 'ipv6_dns_hijack') == '1';
+	const ipv4_proxy = uci.get('nikkic', 'proxy', 'ipv4_proxy') == '1';
+	const ipv6_proxy = uci.get('nikkic', 'proxy', 'ipv6_proxy') == '1';
+	const lan_proxy = uci.get('nikkic', 'proxy', 'lan_proxy') == '1';
+	const router_proxy = uci.get('nikkic', 'proxy', 'router_proxy') == '1';
+	const tcp_mode = uci.get('nikkic', 'proxy', 'tcp_mode') ?? '';
+	const udp_mode = uci.get('nikkic', 'proxy', 'udp_mode') ?? '';
+	const mixin_mode = uci.get('nikkic', 'mixin', 'mode') ?? 'minimal';
+
+	const redirect_listener_name = uci.get('nikkic', 'core', 'redirect_listener_name') ?? 'redir-in';
+	const tproxy_listener_name = uci.get('nikkic', 'core', 'tproxy_listener_name') ?? 'tproxy-in';
+	const tun_listener_name = uci.get('nikkic', 'core', 'tun_listener_name') ?? 'tun-in';
+
+	ensure_private_tmp_dir();
+	const tmp_cfg = `${PRIVATE_TMP_DIR}/preflight.${get_pid()}.${time()}.yaml`;
+
+	let synth = synthesize_preflight_yaml(uci, profile_path, tmp_cfg, core_only, proxy_enabled, mixin_mode);
+	if (!synth.ok) {
+		unlink(tmp_cfg);
+		return { ok: false, error: synth.error };
+	}
+
+	let profile = null;
+	const json_res = run_capture(`yq -M -p yaml -o json ${sh_quote(tmp_cfg)} 2>&1`);
+	if (json_res.rc != 0) {
+		unlink(tmp_cfg);
+		return { ok: false, error: `Profile YAML parse error: ${trim(redact_text(json_res.out))}` };
+	}
+	try {
+		profile = json(json_res.out);
+	} catch (e) {
+		unlink(tmp_cfg);
+		return { ok: false, error: `Profile YAML-to-JSON conversion error: ${e}` };
+	}
+	if (type(profile) != 'object') {
+		unlink(tmp_cfg);
+		return { ok: false, error: 'Profile root must be a YAML mapping.' };
+	}
+
+	let dns_port = 0;
+	let redirect_port = 0;
+	let tproxy_port = 0;
+	let tun_device = '';
+
+	if (profile?.dns?.enable && profile?.dns?.listen) {
+		dns_port = parse_listen_port(profile.dns.listen);
+	}
+	if (profile['redir-port']) {
+		redirect_port = int(profile['redir-port']);
+	} else {
+		const rl = find_listener(profile.listeners, redirect_listener_name, 'redir');
+		if (rl?.port) redirect_port = int(rl.port);
+	}
+	if (profile['tproxy-port']) {
+		tproxy_port = int(profile['tproxy-port']);
+	} else {
+		const tl = find_listener(profile.listeners, tproxy_listener_name, 'tproxy');
+		if (tl?.port) tproxy_port = int(tl.port);
+	}
+	if (profile?.tun?.enable && profile?.tun?.device) {
+		tun_device = sprintf('%s', profile.tun.device);
+	} else {
+		const ul = find_listener(profile.listeners, tun_listener_name, 'tun');
+		if (ul?.device) tun_device = sprintf('%s', ul.device);
+	}
+
+	if (!core_only && proxy_enabled) {
+		if ((ipv4_dns_hijack || ipv6_dns_hijack) && dns_port <= 0) {
+			unlink(tmp_cfg);
+			return { ok: false, error: 'DNS hijack is enabled, but dns.enable/dns.listen is missing or invalid.' };
+		}
+		if (tcp_mode == 'redirect' && redirect_port <= 0) {
+			unlink(tmp_cfg);
+			return { ok: false, error: `TCP redirect mode is enabled, but redir-port / listener (${redirect_listener_name}) is missing.` };
+		}
+		if ((tcp_mode == 'tproxy' || udp_mode == 'tproxy') && tproxy_port <= 0) {
+			unlink(tmp_cfg);
+			return { ok: false, error: `TPROXY mode is enabled, but tproxy-port / listener (${tproxy_listener_name}) is missing.` };
+		}
+		if ((tcp_mode == 'tun' || udp_mode == 'tun') && length(tun_device) == 0) {
+			unlink(tmp_cfg);
+			return { ok: false, error: `TUN mode is enabled, but tun.enable/tun.device or listener (${tun_listener_name}) is missing.` };
+		}
+	}
+
+	const clash_listen = profile['external-controller'] ?? '';
+	const clash_port = parse_listen_port(clash_listen);
+	const clash_secret = profile['secret'] ?? '';
+
+	// Concord -t MUST NOT receive -d; pass -t -c <tmp_cfg> only.
+	let check_res = { rc: 1, out: 'concord config test error' };
+	try {
+		check_res = run_capture(`${sh_quote(CONCORD_BIN)} -t -c ${sh_quote(tmp_cfg)} 2>&1`);
+	} catch (e) {
+		check_res = { rc: 1, out: `${e}` };
+	}
+	unlink(tmp_cfg);
+
+	if (check_res.rc != 0) {
+		const err_detail = trim(redact_text(check_res.out));
+		return {
+			ok: false,
+			error: `concord config test failed: ${length(err_detail) > 0 ? err_detail : ('exit ' + check_res.rc)}`
+		};
+	}
+
+	const tproxy_fw_mark = lc(uci.get('nikkic', 'routing', 'tproxy_fw_mark') ?? '0x80');
+	const tproxy_fw_mask = lc(uci.get('nikkic', 'routing', 'tproxy_fw_mask') ?? '0xff');
+	const tproxy_route_table = uci.get('nikkic', 'routing', 'tproxy_route_table') ?? '80';
+	const tun_fw_mark = lc(uci.get('nikkic', 'routing', 'tun_fw_mark') ?? '0x81');
+	const tun_fw_mask = lc(uci.get('nikkic', 'routing', 'tun_fw_mask') ?? '0xff');
+	const tun_route_table = uci.get('nikkic', 'routing', 'tun_route_table') ?? '81';
+
+	return {
+		ok: true,
+		error: '',
+		profile: profile_spec,
+		core_only: core_only,
+		proxy_enabled: proxy_enabled,
+		mixin_mode: mixin_mode,
+		ipv4_dns_hijack: ipv4_dns_hijack,
+		ipv6_dns_hijack: ipv6_dns_hijack,
+		ipv4_proxy: ipv4_proxy,
+		ipv6_proxy: ipv6_proxy,
+		lan_proxy: lan_proxy,
+		router_proxy: router_proxy,
+		tcp_mode: tcp_mode,
+		udp_mode: udp_mode,
+		dns_port: dns_port,
+		redirect_port: redirect_port,
+		tproxy_port: tproxy_port,
+		tun_device: tun_device,
+		clash_port: clash_port,
+		clash_secret: clash_secret,
+		tproxy_fw_mark: tproxy_fw_mark,
+		tproxy_fw_mask: tproxy_fw_mask,
+		tproxy_route_table: tproxy_route_table,
+		tun_fw_mark: tun_fw_mark,
+		tun_fw_mask: tun_fw_mask,
+		tun_route_table: tun_route_table
+	};
+}
+
+function is_port_listening(proto, port) {
+	if (!port || port <= 0) return true;
+	const hex_port = sprintf(':%04X', port);
+	const expected_state = (proto == 'tcp') ? '0A' : '07';
+	for (let suffix in ['', '6']) {
+		const content = readfile(`/proc/net/${proto}${suffix}`);
+		if (!content) continue;
+		const lines = split(content, '\n');
+		for (let i = 1; i < length(lines); i++) {
+			const line = trim(lines[i]);
+			if (!line) continue;
+			const cols = split(line, /[[:space:]]+/);
+			if (length(cols) >= 4 && cols[3] == expected_state) {
+				const local = cols[1];
+				if (substr(local, length(local) - 5) == hex_port) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+function probe_clash_version(port, secret) {
+	if (!port || port <= 0) return { ok: true, detail: 'clash_api disabled' };
+	ensure_private_tmp_dir();
+	const cfg_path = `${PRIVATE_TMP_DIR}/curl.${get_pid()}.${time()}.cfg`;
+	let cfg = `url = "http://127.0.0.1:${port}/version"\n`;
+	if (secret && length(secret) > 0) {
+		const escaped = replace(replace(secret, '\\', '\\\\'), '"', '\\"');
+		cfg += `header = "Authorization: Bearer ${escaped}"\n`;
+	}
+	if (!write_private_file(cfg_path, cfg)) {
+		return { ok: false, detail: 'Failed to create private curl config' };
+	}
+	let res = { rc: 1, out: '' };
+	try {
+		res = run_capture(`/usr/bin/curl -fsS --noproxy '*' --max-time 2 -K ${sh_quote(cfg_path)} 2>/dev/null`);
+	} catch (e) {
+		res = { rc: 1, out: '' };
+	}
+	unlink(cfg_path);
+	if (res.rc != 0) {
+		return { ok: false, detail: 'Controller API /version unreachable' };
+	}
+	try {
+		const obj = json(res.out);
+		if (type(obj) == 'object' && exists(obj, 'version')) {
+			return { ok: true, detail: `version=${obj.version}` };
+		}
+	} catch (e) {}
+	return { ok: false, detail: 'Controller API /version returned unexpected payload' };
+}
+
+function verify_once(ctx, prev_pid) {
+	const svc = get_nikkic_service_info();
+	if (!svc.running || svc.pid <= 0) {
+		return { ok: false, pid: 0, reason: 'Waiting for concord process via procd...' };
+	}
+	if (prev_pid && prev_pid > 0 && svc.pid == prev_pid) {
+		return { ok: false, pid: svc.pid, reason: `Waiting for new concord PID (old PID ${prev_pid} still reported)...` };
+	}
+
+	if (!ctx.core_only && ctx.proxy_enabled) {
+		const nft_res = run_capture('/usr/sbin/nft -t list table inet nikkic 2>/dev/null');
+		if (nft_res.rc != 0) {
+			return { ok: false, pid: svc.pid, reason: 'Waiting for nftables table inet nikkic...' };
+		}
+		if (ctx.lan_proxy) {
+			if ((ctx.tcp_mode == 'redirect' || ctx.ipv4_dns_hijack || ctx.ipv6_dns_hijack) && index(nft_res.out, 'chain dstnat') < 0) {
+				return { ok: false, pid: svc.pid, reason: 'Waiting for inet nikkic dstnat chain...' };
+			}
+			if (index(nft_res.out, 'chain mangle_prerouting_lan') < 0) {
+				return { ok: false, pid: svc.pid, reason: 'Waiting for inet nikkic mangle_prerouting_lan chain...' };
+			}
+		}
+		if (ctx.router_proxy) {
+			if ((ctx.tcp_mode == 'redirect' || ctx.ipv4_dns_hijack || ctx.ipv6_dns_hijack) && index(nft_res.out, 'chain nat_output') < 0) {
+				return { ok: false, pid: svc.pid, reason: 'Waiting for inet nikkic nat_output chain...' };
+			}
+			if (index(nft_res.out, 'chain mangle_output') < 0) {
+				return { ok: false, pid: svc.pid, reason: 'Waiting for inet nikkic mangle_output chain...' };
+			}
+		}
+		if ((ctx.tcp_mode == 'tun' || ctx.udp_mode == 'tun') && length(ctx.tun_device) > 0) {
+			if (stat(`/sys/class/net/${ctx.tun_device}`) == null) {
+				return { ok: false, pid: svc.pid, reason: `Waiting for TUN device ${ctx.tun_device}...` };
+			}
+			const expected_tun_rule = `fwmark ${ctx.tun_fw_mark}/${ctx.tun_fw_mask} lookup ${ctx.tun_route_table}`;
+			if (ctx.ipv4_proxy) {
+				const r4 = lc(run_capture('/sbin/ip -4 rule show 2>/dev/null').out);
+				if (index(r4, expected_tun_rule) < 0) {
+					return { ok: false, pid: svc.pid, reason: `Waiting for IPv4 TUN policy rule (${expected_tun_rule})...` };
+				}
+			}
+			if (ctx.ipv6_proxy) {
+				const r6 = lc(run_capture('/sbin/ip -6 rule show 2>/dev/null').out);
+				if (index(r6, expected_tun_rule) < 0) {
+					return { ok: false, pid: svc.pid, reason: `Waiting for IPv6 TUN policy rule (${expected_tun_rule})...` };
+				}
+			}
+		}
+		if (ctx.tcp_mode == 'tproxy' || ctx.udp_mode == 'tproxy') {
+			const expected_rule = `fwmark ${ctx.tproxy_fw_mark}/${ctx.tproxy_fw_mask} lookup ${ctx.tproxy_route_table}`;
+			if (ctx.ipv4_proxy) {
+				const r4 = lc(run_capture('/sbin/ip -4 rule show 2>/dev/null').out);
+				if (index(r4, expected_rule) < 0) {
+					return { ok: false, pid: svc.pid, reason: `Waiting for IPv4 policy rule (${expected_rule})...` };
+				}
+			}
+			if (ctx.ipv6_proxy) {
+				const r6 = lc(run_capture('/sbin/ip -6 rule show 2>/dev/null').out);
+				if (index(r6, expected_rule) < 0) {
+					return { ok: false, pid: svc.pid, reason: `Waiting for IPv6 policy rule (${expected_rule})...` };
+				}
+			}
+		}
+		if (ctx.tcp_mode == 'redirect' && !is_port_listening('tcp', ctx.redirect_port)) {
+			return { ok: false, pid: svc.pid, reason: `Waiting for TCP redirect listener :${ctx.redirect_port}...` };
+		}
+		if (ctx.tcp_mode == 'tproxy' && !is_port_listening('tcp', ctx.tproxy_port)) {
+			return { ok: false, pid: svc.pid, reason: `Waiting for TCP tproxy listener :${ctx.tproxy_port}...` };
+		}
+		if (ctx.udp_mode == 'tproxy' && !is_port_listening('udp', ctx.tproxy_port)) {
+			return { ok: false, pid: svc.pid, reason: `Waiting for UDP tproxy listener :${ctx.tproxy_port}...` };
+		}
+		if (ctx.ipv4_dns_hijack || ctx.ipv6_dns_hijack) {
+			if (!is_port_listening('tcp', ctx.dns_port) || !is_port_listening('udp', ctx.dns_port)) {
+				return { ok: false, pid: svc.pid, reason: `Waiting for DNS hijack listener :${ctx.dns_port}...` };
+			}
+		}
+	}
+
+	if (ctx.clash_port > 0) {
+		if (!is_port_listening('tcp', ctx.clash_port)) {
+			return { ok: false, pid: svc.pid, reason: `Waiting for Controller API listener :${ctx.clash_port}...` };
+		}
+		const api_probe = probe_clash_version(ctx.clash_port, ctx.clash_secret);
+		if (!api_probe.ok) {
+			return { ok: false, pid: svc.pid, reason: api_probe.detail };
+		}
+	}
+
+	return { ok: true, pid: svc.pid, reason: 'All readiness checks passed.' };
+}
+
+function log_sys(msg) {
+	run_quiet(`/usr/bin/logger -t nikkic-safe-restart ${sh_quote(msg)}`);
+}
+
+function spawn_watchdog(job_id) {
+	// Detached dead-man's watchdog (35s): closes FD 9 so it never holds the flock lock.
+	const inner = `exec 9>&-; sleep ${KILLSWITCH_WATCHDOG_SEC}; exec ${sh_quote(SELF_BIN)} _watchdog ${sh_quote(job_id)}`;
+	system(`exec 9>&-; /usr/bin/setsid /bin/sh -c ${sh_quote(inner)} </dev/null >/dev/null 2>&1 &`);
+}
+
+function fail_before_killswitch(st, reason) {
+	unlink(KILLSWITCH_JOB_FILE);
+	st.state = 'failed';
+	st.phase = 'failed';
+	st.finished_at = time();
+	st.auto_unlocked = false;
+	st.error = redact_text(reason);
+	st.message = 'Pre-flight check failed before kill-switch; network was not interrupted and Nikkic remains running.';
+	write_state(st);
+	log_sys(`ABORT_PREFLIGHT job=${st.job_id}: ${st.error}`);
+	return 1;
+}
+
+function fail_after_killswitch(st, reason, include_logs) {
+	// Disarm watchdog first, then automatically lift kill-switch to restore WAN (with clear warning).
+	unlink(KILLSWITCH_JOB_FILE);
+	let del_err = '';
+	if (is_killswitch_active()) {
+		const del_res = run_capture(`/usr/sbin/nft delete table inet ${KILLSWITCH_TABLE} 2>&1`);
+		if (del_res.rc != 0) {
+			del_err = trim(del_res.out);
+		}
+	}
+	const still_locked = is_killswitch_active();
+
+	st.state = 'failed';
+	st.phase = 'failed';
+	st.finished_at = time();
+	st.auto_unlocked = !still_locked;
+	st.killswitch_max_sec = KILLSWITCH_MAX_SEC;
+
+	if (!still_locked) {
+		st.error = redact_text(
+			`${reason} — Nikkic is NOT running normally; WAN was automatically restored under the ${KILLSWITCH_MAX_SEC}s failsafe (direct WAN / NO proxy protection).`
+		);
+		st.message = `WARNING: Nikkic is NOT running normally! WAN was automatically restored after failure/${KILLSWITCH_MAX_SEC}s failsafe (direct WAN without proxy).`;
+	} else {
+		st.error = redact_text(
+			`${reason}; additionally failed to auto-remove ${KILLSWITCH_TABLE} (${del_err || 'table still present'})`
+		);
+		st.message = 'Safe restart failed and automatic WAN unlock failed; kill-switch remains active.';
+	}
+
+	if (include_logs) {
+		st.log_tail = read_log_tail(20);
+	}
+	write_state(st);
+	log_sys(`FAILED job=${st.job_id} auto_unlocked=${st.auto_unlocked} killswitch_active=${st.killswitch_active}: ${st.error}`);
+	return 1;
+}
+
+function execute_workflow(job_id) {
+	const now = time();
+	const st = default_state();
+	st.state = 'running';
+	st.phase = 'preflight';
+	st.job_id = job_id || sprintf('sr-%d-%d', now, get_pid());
+	st.started_at = now;
+	st.finished_at = 0;
+	st.auto_unlocked = false;
+	st.killswitch_max_sec = KILLSWITCH_MAX_SEC;
+	st.message = 'Running mandatory pre-flight configuration check...';
+	st.error = '';
+	st.log_tail = '';
+	write_state(st);
+	log_sys(`START job=${st.job_id}`);
+
+	// Phase 1: Mandatory Pre-flight (ALWAYS runs before kill-switch; zero downtime on invalid config)
+	const pf = run_preflight();
+	if (!pf.ok) {
+		return fail_before_killswitch(st, pf.error);
+	}
+
+	// Phase 2: Engage OS-level WAN Kill-Switch + 35s Dead-Man's Watchdog
+	st.phase = 'killswitch_on';
+	st.message = 'Enabling OS-level WAN IPv4/IPv6 kill-switch and LAN DNS lock...';
+	write_state(st);
+
+	if (!write_atomic_file(KILLSWITCH_JOB_FILE, `${st.job_id}\n`, 0o644)) {
+		return fail_before_killswitch(st, 'Failed to write killswitch job marker file.');
+	}
+
+	const wan_devs = get_wan_devices();
+	const nft_script = build_killswitch_nft(wan_devs);
+	const nft_apply = run_stdin_capture('/usr/sbin/nft -f -', nft_script);
+	if (nft_apply.rc != 0 || !is_killswitch_active()) {
+		if (is_killswitch_active()) {
+			return fail_after_killswitch(st, `nftables kill-switch apply returned error: ${trim(nft_apply.out)}`, false);
+		}
+		return fail_before_killswitch(st, `Failed to enable nftables kill-switch: ${trim(nft_apply.out)}`);
+	}
+
+	const ks_deadline_ms = now_mono_ms() + (KILLSWITCH_MAX_SEC * 1000);
+	spawn_watchdog(st.job_id);
+	log_sys(`KILLSWITCH_ON job=${st.job_id} wan_devs=${join(',', wan_devs)} max_sec=${KILLSWITCH_MAX_SEC}`);
+
+	// Phase 3: Stop & Start Nikkic cleanly (capped by <=10s stop wait and 30s overall kill-switch ceiling)
+	st.phase = 'restarting';
+	st.message = 'Stopping nikkic / concord...';
+	write_state(st);
+
+	const prev_pid = get_nikkic_service_info().pid;
+	run_quiet('/etc/init.d/nikkic stop');
+
+	if (prev_pid > 0) {
+		const stop_deadline_ms = now_mono_ms() + 10000;
+		const eff_stop_deadline = stop_deadline_ms < ks_deadline_ms ? stop_deadline_ms : ks_deadline_ms;
+		while (now_mono_ms() < eff_stop_deadline && stat(`/proc/${prev_pid}`) != null) {
+			sleep(200);
+		}
+		if (stat(`/proc/${prev_pid}`) != null) {
+			return fail_after_killswitch(st, `Previous concord process (PID ${prev_pid}) did not exit within 10s.`, true);
+		}
+	}
+
+	if (now_mono_ms() >= ks_deadline_ms) {
+		return fail_after_killswitch(st, `Exceeded ${KILLSWITCH_MAX_SEC}s kill-switch timeout before starting nikkic.`, true);
+	}
+
+	st.message = 'Starting nikkic / concord...';
+	write_state(st);
+	const start_res = run_capture('/etc/init.d/nikkic start 2>&1');
+	if (start_res.rc != 0) {
+		return fail_after_killswitch(st, `/etc/init.d/nikkic start exited with status ${start_res.rc}: ${trim(start_res.out)}`, true);
+	}
+
+	// Phase 4: Readiness Verification (bounded strictly by ks_deadline_ms = killswitch_on + 30s)
+	st.phase = 'verifying';
+	st.message = 'Verifying concord core, nftables hijack, listeners, and Controller API...';
+	write_state(st);
+
+	let last_reason = `Timed out after ${KILLSWITCH_MAX_SEC}s waiting for nikkic readiness`;
+	let verified_ok = false;
+
+	while (now_mono_ms() < ks_deadline_ms) {
+		const chk = verify_once(pf, prev_pid);
+		if (chk.ok) {
+			const remain_ms = ks_deadline_ms - now_mono_ms();
+			if (remain_ms < 1000) {
+				last_reason = `Reached ${KILLSWITCH_MAX_SEC}s kill-switch ceiling before completing 1s stability check.`;
+				break;
+			}
+			st.message = 'Core and transparent proxy ready; running 1s stability check...';
+			write_state(st);
+			sleep(1000);
+			const chk2 = verify_once(pf, prev_pid);
+			if (chk2.ok && chk2.pid == chk.pid) {
+				verified_ok = true;
+				break;
+			}
+			last_reason = chk2.ok
+				? `Stability check failed (concord PID changed from ${chk.pid} to ${chk2.pid}).`
+				: `Stability check failed: ${chk2.reason}`;
+		} else {
+			last_reason = chk.reason;
+			st.message = last_reason;
+			write_state(st);
+		}
+		const sleep_ms = ks_deadline_ms - now_mono_ms();
+		if (sleep_ms <= 0) break;
+		sleep(sleep_ms < 500 ? sleep_ms : 500);
+	}
+
+	if (!verified_ok) {
+		return fail_after_killswitch(st, `Verification failed within ${KILLSWITCH_MAX_SEC}s: ${last_reason}`, true);
+	}
+
+	// Phase 5: Lift Kill-Switch (disarm watchdog first)
+	st.phase = 'killswitch_off';
+	st.message = 'Verification passed; lifting WAN kill-switch...';
+	write_state(st);
+
+	unlink(KILLSWITCH_JOB_FILE);
+	const del_res = run_capture(`/usr/sbin/nft delete table inet ${KILLSWITCH_TABLE} 2>&1`);
+	if (del_res.rc != 0 || is_killswitch_active()) {
+		return fail_after_killswitch(st, `Verified ok, but failed to delete kill-switch table: ${trim(del_res.out)}`, false);
+	}
+
+	st.state = 'done';
+	st.phase = 'done';
+	st.finished_at = time();
+	st.auto_unlocked = false;
+	st.killswitch_max_sec = KILLSWITCH_MAX_SEC;
+	st.error = '';
+	st.message = 'Nikkic restarted and verified; WAN connectivity restored.';
+	write_state(st);
+	log_sys(`DONE job=${st.job_id} elapsed=${st.elapsed_sec}s`);
+	return 0;
+}
+
+function cmd_watchdog(expected_job_id) {
+	if (!expected_job_id || length(expected_job_id) == 0) {
+		return 0;
+	}
+	const marker = trim(readfile(KILLSWITCH_JOB_FILE) ?? '');
+	if (marker != expected_job_id) {
+		return 0;
+	}
+	if (!is_killswitch_active()) {
+		unlink(KILLSWITCH_JOB_FILE);
+		return 0;
+	}
+
+	// Worker crashed or hung past 35s with our exact job still holding the kill-switch!
+	const del_res = run_capture(`/usr/sbin/nft delete table inet ${KILLSWITCH_TABLE} 2>&1`);
+	unlink(KILLSWITCH_JOB_FILE);
+	const still_locked = is_killswitch_active();
+
+	const st = read_raw_state();
+	st.job_id = expected_job_id;
+	st.state = 'failed';
+	st.phase = 'failed';
+	st.finished_at = time();
+	st.auto_unlocked = !still_locked;
+	st.killswitch_max_sec = KILLSWITCH_MAX_SEC;
+	if (!still_locked) {
+		st.error = `Safe-restart worker hung or crashed; ${KILLSWITCH_WATCHDOG_SEC}s dead-man watchdog auto-restored direct WAN (Nikkic is NOT verified running).`;
+		st.message = `WARNING: Nikkic is NOT running normally! ${KILLSWITCH_WATCHDOG_SEC}s dead-man watchdog automatically restored direct WAN (NO proxy protection).`;
+	} else {
+		st.error = `Dead-man watchdog triggered after ${KILLSWITCH_WATCHDOG_SEC}s, but failed to delete ${KILLSWITCH_TABLE}: ${trim(del_res.out)}`;
+		st.message = 'Watchdog failed to remove kill-switch; manual unlock required.';
+	}
+	st.log_tail = read_log_tail(20);
+	write_state(st);
+	log_sys(`WATCHDOG_UNLOCK job=${expected_job_id} auto_unlocked=${st.auto_unlocked} killswitch_active=${st.killswitch_active}`);
+	return 0;
+}
+
+function cmd_status() {
+	printf('%J\n', read_live_status());
+	return 0;
+}
+
+function cmd_dry_run_nft() {
+	const wan_devs = get_wan_devices();
+	const nft_script = build_killswitch_nft(wan_devs);
+	const res = run_stdin_capture('/usr/sbin/nft -c -f -', nft_script);
+	const out = {
+		ok: res.rc == 0,
+		wan_devs: wan_devs,
+		output: trim(res.out)
+	};
+	printf('%J\n', out);
+	return res.rc == 0 ? 0 : 1;
+}
+
+function cmd_preflight() {
+	const pf = run_preflight();
+	const out = {
+		ok: pf.ok,
+		error: pf.error,
+		profile: pf.profile ?? '',
+		core_only: !!pf.core_only,
+		proxy_enabled: !!pf.proxy_enabled,
+		mixin_mode: pf.mixin_mode ?? '',
+		tcp_mode: pf.tcp_mode ?? '',
+		udp_mode: pf.udp_mode ?? '',
+		ports: {
+			dns: pf.dns_port ?? 0,
+			redirect: pf.redirect_port ?? 0,
+			tproxy: pf.tproxy_port ?? 0,
+			clash_api: pf.clash_port ?? 0
+		}
+	};
+	printf('%J\n', out);
+	return pf.ok ? 0 : EXIT_PREFLIGHT_FAIL;
+}
+
+function cmd_verify() {
+	const pf = run_preflight();
+	if (!pf.ok) {
+		printf('%J\n', { ok: false, pid: 0, reason: pf.error });
+		return EXIT_PREFLIGHT_FAIL;
+	}
+	const res = verify_once(pf, 0);
+	printf('%J\n', res);
+	return res.ok ? 0 : 1;
+}
+
+function cmd_unlock() {
+	if (is_job_locked()) {
+		printf('%J\n', read_live_status());
+		return EXIT_CONFLICT;
+	}
+	// Resolve any stale 'running' state from a crashed worker before updating message
+	const st = read_live_status();
+	const was_active = st.killswitch_active;
+	unlink(KILLSWITCH_JOB_FILE);
+	if (was_active) {
+		const del_res = run_capture(`/usr/sbin/nft delete table inet ${KILLSWITCH_TABLE} 2>&1`);
+		if (del_res.rc != 0 || is_killswitch_active()) {
+			st.error = `Failed to remove kill-switch table: ${trim(del_res.out)}`;
+			printf('%J\n', st);
+			return 1;
+		}
+		st.auto_unlocked = false;
+		log_sys('MANUAL_UNLOCK kill-switch table removed');
+	}
+	st.message = was_active
+		? 'WAN kill-switch manually unlocked.'
+		: 'WAN kill-switch was already inactive.';
+	write_state(st);
+	printf('%J\n', read_live_status());
+	return 0;
+}
+
+function cmd_start() {
+	const job_id = sprintf('sr-%d-%d', time(), get_pid());
+	mkdir('/var/lock', 0o755);
+	mkdir(STATE_DIR, 0o755);
+
+	// Atomically acquire flock on FD 9 (append mode), initialize state with FD 9 closed,
+	// then fork detached worker inheriting FD 9 (which closes FD 9 before spawning subcommands).
+	const sh_cmd = `
+exec 9>>${sh_quote(LOCK_FILE)}
+/usr/bin/flock -n 9 || exit ${EXIT_CONFLICT}
+${sh_quote(SELF_BIN)} _init_state ${sh_quote(job_id)} 9>&- >/dev/null 2>&1
+/usr/bin/setsid ${sh_quote(SELF_BIN)} _worker ${sh_quote(job_id)} </dev/null >/dev/null 2>&1 &
+exit 0
+`;
+	const rc = system(sh_cmd);
+	if (rc == EXIT_CONFLICT) {
+		printf('%J\n', read_live_status());
+		return EXIT_CONFLICT;
+	}
+	if (rc != 0) {
+		const st = read_live_status();
+		st.error = `Failed to spawn safe-restart worker (exit ${rc})`;
+		printf('%J\n', st);
+		return 1;
+	}
+	printf('%J\n', read_live_status());
+	return 0;
+}
+
+function cmd_run() {
+	const job_id = sprintf('sr-%d-%d', time(), get_pid());
+	mkdir('/var/lock', 0o755);
+	mkdir(STATE_DIR, 0o755);
+	const sh_cmd = `
+exec 9>>${sh_quote(LOCK_FILE)}
+/usr/bin/flock -n 9 || exit ${EXIT_CONFLICT}
+exec ${sh_quote(SELF_BIN)} _worker ${sh_quote(job_id)}
+`;
+	const rc = system(sh_cmd);
+	if (rc == EXIT_CONFLICT) {
+		printf('%J\n', read_live_status());
+		return EXIT_CONFLICT;
+	}
+	printf('%J\n', read_live_status());
+	return rc;
+}
+
+function cmd_init_state(job_id) {
+	const now = time();
+	const st = default_state();
+	st.state = 'running';
+	st.phase = 'preflight';
+	st.job_id = job_id || sprintf('sr-%d-%d', now, get_pid());
+	st.started_at = now;
+	st.finished_at = 0;
+	st.auto_unlocked = false;
+	st.killswitch_max_sec = KILLSWITCH_MAX_SEC;
+	st.message = 'Queued safe restart...';
+	st.error = '';
+	st.log_tail = '';
+	write_state(st);
+	return 0;
+}
+
+// Entrypoint
+const subcmd = ARGV[0] ?? 'status';
+let exit_code = 0;
+
+if (subcmd == 'status') {
+	exit_code = cmd_status();
+} else if (subcmd == 'dry-run-nft') {
+	exit_code = cmd_dry_run_nft();
+} else if (subcmd == 'preflight') {
+	exit_code = cmd_preflight();
+} else if (subcmd == 'verify') {
+	exit_code = cmd_verify();
+} else if (subcmd == 'unlock') {
+	exit_code = cmd_unlock();
+} else if (subcmd == 'start') {
+	exit_code = cmd_start();
+} else if (subcmd == 'run') {
+	exit_code = cmd_run();
+} else if (subcmd == '_init_state') {
+	exit_code = cmd_init_state(ARGV[1]);
+} else if (subcmd == '_worker') {
+	exit_code = execute_workflow(ARGV[1]);
+} else if (subcmd == '_watchdog') {
+	exit_code = cmd_watchdog(ARGV[1]);
+} else {
+	warn(`Usage: ${SELF_BIN} <status|preflight|verify|dry-run-nft|start|run|unlock>\n`);
+	exit_code = 2;
+}
+
+exit(exit_code);

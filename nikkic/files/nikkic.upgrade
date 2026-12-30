@@ -3,4 +3,5 @@
 /etc/nikkic/mixin.yaml
 /etc/nikkic/run/providers/rule/
 /etc/nikkic/run/providers/proxy/
+/etc/nikkic/run/ui/
 /etc/nikkic/run/cache.db

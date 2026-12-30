@@ -980,9 +980,9 @@ msgstr "Проверить профиль"
 msgid "Total"
 msgstr "Всего"
 
-#: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/app.js:38
-msgid "Transparent Proxy with Mihomo on OpenWrt."
-msgstr "Прозрачный прокси Mihomo для OpenWrt."
+#: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/app.js
+msgid "Transparent Proxy with Concord on OpenWrt."
+msgstr "Прозрачный прокси Concord для OpenWrt."
 
 #: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/mixin.js:347
 #: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/mixin.js:481

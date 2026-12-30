@@ -229,6 +229,23 @@ log_scheduled_clear_size_limit_unit=$(uci -q get nikkic.log.scheduled_clear_size
 
 config_clear_at_stop=$(uci -q get nikkic.log.clear_at_stop); [ -z "$config_clear_at_stop" ] && uci set nikkic.log.clear_at_stop=1
 
+# Concord adaptation: mixin.mode (off|minimal|full) and mixin.routing_mode (rule|global|direct)
+mixin_mode=$(uci -q get nikkic.mixin.mode)
+mixin_routing_mode=$(uci -q get nikkic.mixin.routing_mode)
+case "$mixin_mode" in
+	off|minimal|full)
+		[ -z "$mixin_routing_mode" ] && uci set nikkic.mixin.routing_mode=rule
+	;;
+	rule|global|direct)
+		[ -z "$mixin_routing_mode" ] && uci set nikkic.mixin.routing_mode="$mixin_mode"
+		uci set nikkic.mixin.mode=minimal
+	;;
+	*)
+		uci set nikkic.mixin.mode=minimal
+		[ -z "$mixin_routing_mode" ] && uci set nikkic.mixin.routing_mode=rule
+	;;
+esac
+
 # commit
 uci commit nikkic
 

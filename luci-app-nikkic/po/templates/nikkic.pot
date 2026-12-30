@@ -973,8 +973,8 @@ msgstr ""
 msgid "Total"
 msgstr ""
 
-#: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/app.js:38
-msgid "Transparent Proxy with Mihomo on OpenWrt."
+#: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/app.js
+msgid "Transparent Proxy with Concord on OpenWrt."
 msgstr ""
 
 #: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/mixin.js:347
@@ -1134,3 +1134,145 @@ msgstr ""
 #: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/app.js:128
 msgid "procd Config"
 msgstr ""
+
+msgid "Pre-flight"
+msgstr ""
+
+msgid "Kill-Switch On"
+msgstr ""
+
+msgid "Restarting"
+msgstr ""
+
+msgid "Verifying"
+msgstr ""
+
+msgid "Done"
+msgstr ""
+
+msgid "Completed"
+msgstr ""
+
+msgid "Failed"
+msgstr ""
+
+msgid "In Progress"
+msgstr ""
+
+msgid "Idle"
+msgstr ""
+
+msgid "Phase"
+msgstr ""
+
+msgid "Elapsed"
+msgstr ""
+
+msgid "WAN Kill-Switch: Active"
+msgstr ""
+
+msgid "WAN Kill-Switch: Inactive"
+msgstr ""
+
+msgid "Safe Restart Status"
+msgstr ""
+
+msgid "WARNING: Safe restart failed and WAN was automatically unlocked by the failsafe. Traffic is currently on direct WAN WITHOUT proxy protection!"
+msgstr ""
+
+msgid "Manual Unlock WAN"
+msgstr ""
+
+msgid "Safe Restart Log Tail"
+msgstr ""
+
+msgid "WAN kill-switch unlocked."
+msgstr ""
+
+msgid "Manual Unlock WAN Failed"
+msgstr ""
+
+msgid "Failed to unlock WAN kill-switch."
+msgstr ""
+
+msgid "Safe Restart (Leak-Proof)"
+msgstr ""
+
+msgid "Safe Restart"
+msgstr ""
+
+msgid "A safe restart is already in progress."
+msgstr ""
+
+msgid "Safe Restart Unavailable"
+msgstr ""
+
+msgid "nikkic-safe-restart is not installed."
+msgstr ""
+
+msgid "Safe Restart Failed"
+msgstr ""
+
+msgid "Failed to start safe restart."
+msgstr ""
+
+msgid "Update Dashboard (Official Zashboard)"
+msgstr ""
+
+msgid "Official Zashboard updated successfully."
+msgstr ""
+
+msgid "Update Dashboard Failed"
+msgstr ""
+
+msgid "Failed to update dashboard."
+msgstr ""
+
+msgid "Concord Memory Limit"
+msgstr ""
+
+msgid "Optional memory limit passed to Concord (--memory-limit). Accepts raw bytes or suffixes like 256M, 512M, 1G. Leave empty for unlimited."
+msgstr ""
+
+msgid "Expecting raw bytes or a size with K/M/G suffix (e.g. 256M, 512M, 1G)."
+msgstr ""
+
+msgid "Mixin Mode"
+msgstr ""
+
+msgid "Controls how UCI options override the profile YAML. Minimal (recommended) only injects API listen, secret, UI path, and log level while keeping DNS/FakeIP/IPv6/TUN/Sniffer/ports from your profile intact."
+msgstr ""
+
+msgid "Off (Raw Profile Only)"
+msgstr ""
+
+msgid "Minimal (API / UI / Log Only)"
+msgstr ""
+
+msgid "Full (Override All Mixin Options)"
+msgstr ""
+
+msgid "Routing Mode"
+msgstr ""
+
+msgid "Only applied when Mixin Mode is set to Full."
+msgstr ""
+
+msgid "Relative subdirectory under /etc/nikkic/run (e.g. ui). Must be a real directory; do not set to . or a symlink."
+msgstr ""
+
+msgid "Ignored by Concord (leave empty so dashboard stays at /ui/)."
+msgstr ""
+
+msgid "Download URL used by Update Dashboard (Official Zashboard dist.zip recommended)."
+msgstr ""
+
+msgid "Zashboard (Official Release)"
+msgstr ""
+
+msgid "Ignored by Concord."
+msgstr ""
+
+msgid "Concord Runtime Config"
+msgstr ""
+

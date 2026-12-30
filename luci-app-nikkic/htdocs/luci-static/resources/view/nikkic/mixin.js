@@ -26,6 +26,13 @@ return view.extend({
 
         s.tab('general', _('General Config'));
 
+        o = s.taboption('general', form.ListValue, 'mode', _('Mixin Mode'), _('Controls how UCI options override the profile YAML. Minimal (recommended) only injects API listen, secret, UI path, and log level while keeping DNS/FakeIP/IPv6/TUN/Sniffer/ports from your profile intact.'));
+        o.default = 'minimal';
+        o.rmempty = false;
+        o.value('off', _('Off (Raw Profile Only)'));
+        o.value('minimal', _('Minimal (API / UI / Log Only)'));
+        o.value('full', _('Full (Override All Mixin Options)'));
+
         o = s.taboption('general', form.ListValue, 'log_level', _('Log Level'));
         o.optional = true;
         o.placeholder = _('Unmodified');
@@ -35,7 +42,7 @@ return view.extend({
         o.value('info');
         o.value('debug');
 
-        o = s.taboption('general', form.ListValue, 'mode', _('Mode'));
+        o = s.taboption('general', form.ListValue, 'routing_mode', _('Routing Mode'), _('Only applied when Mixin Mode is set to Full.'));
         o.optional = true;
         o.placeholder = _('Unmodified');
         o.value('global', _('Global Mode'));
@@ -94,15 +101,16 @@ return view.extend({
 
         s.tab('external_control', _('External Control Config'));
 
-        o = s.taboption('external_control', form.Value, 'ui_path', _('UI Path'));
+        o = s.taboption('external_control', form.Value, 'ui_path', _('UI Path'), _('Relative subdirectory under /etc/nikkic/run (e.g. ui). Must be a real directory; do not set to . or a symlink.'));
         o.placeholder = _('Unmodified');
 
-        o = s.taboption('external_control', form.Value, 'ui_name', _('UI Name'));
+        o = s.taboption('external_control', form.Value, 'ui_name', _('UI Name'), _('Ignored by Concord (leave empty so dashboard stays at /ui/).'));
         o.placeholder = _('Unmodified');
 
-        o = s.taboption('external_control', form.Value, 'ui_url', _('UI Url'));
+        o = s.taboption('external_control', form.Value, 'ui_url', _('UI Url'), _('Download URL used by Update Dashboard (Official Zashboard dist.zip recommended).'));
         o.placeholder = _('Unmodified');
-        o.value('https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages.zip', 'Zashboard');
+        o.value('https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip', _('Zashboard (Official Release)'));
+        o.value('https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages.zip', 'Zashboard (gh-pages)');
         o.value('https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip', 'MetaCubeXD');
         o.value('https://github.com/MetaCubeX/Yacd-meta/archive/refs/heads/gh-pages.zip', 'YACD');
         o.value('https://github.com/MetaCubeX/Razord-meta/archive/refs/heads/gh-pages.zip', 'Razord');
@@ -111,17 +119,17 @@ return view.extend({
         o.datatype = 'ipaddrport(1)';
         o.placeholder = _('Unmodified');
 
-        o = s.taboption('external_control', form.Value, 'api_tls_listen', _('API TLS Listen'));
+        o = s.taboption('external_control', form.Value, 'api_tls_listen', _('API TLS Listen'), _('Ignored by Concord.'));
         o.datatype = 'ipaddrport(1)';
         o.placeholder = _('Unmodified');
 
-        o = s.taboption('external_control', form.Value, 'api_tls_cert', _('API TLS Cert'));
+        o = s.taboption('external_control', form.Value, 'api_tls_cert', _('API TLS Cert'), _('Ignored by Concord.'));
         o.placeholder = _('Unmodified');
 
-        o = s.taboption('external_control', form.Value, 'api_tls_key', _('API TLS Key'));
+        o = s.taboption('external_control', form.Value, 'api_tls_key', _('API TLS Key'), _('Ignored by Concord.'));
         o.placeholder = _('Unmodified');
 
-        o = s.taboption('external_control', form.Value, 'api_tls_ech_key', _('API TLS ECH Key'));
+        o = s.taboption('external_control', form.Value, 'api_tls_ech_key', _('API TLS ECH Key'), _('Ignored by Concord.'));
         o.placeholder = _('Unmodified');
 
         o = s.taboption('external_control', form.Value, 'api_secret', _('API Secret'));
@@ -194,7 +202,7 @@ return view.extend({
         o = s.taboption('tun', form.Value, 'tun_device', _('Device Name'));
         o.placeholder = _('Unmodified');
 
-        o = s.taboption('tun', form.ListValue, 'tun_stack', _('Stack'));
+        o = s.taboption('tun', form.ListValue, 'tun_stack', _('Stack'), _('Ignored by Concord.'));
         o.optional = true;
         o.placeholder = _('Unmodified');
         o.value('system', 'System');
@@ -206,13 +214,13 @@ return view.extend({
         o.datatype = 'uinteger';
         o.placeholder = _('Unmodified');
 
-        o = s.taboption('tun', form.ListValue, 'tun_gso', _('GSO'));
+        o = s.taboption('tun', form.ListValue, 'tun_gso', _('GSO'), _('Ignored by Concord.'));
         o.optional = true;
         o.placeholder = _('Unmodified');
         o.value('0', _('Disable'));
         o.value('1', _('Enable'));
 
-        o = s.taboption('tun', form.Value, 'tun_gso_max_size', _('GSO Max Size'));
+        o = s.taboption('tun', form.Value, 'tun_gso_max_size', _('GSO Max Size'), _('Ignored by Concord.'));
         o.datatype = 'uinteger';
         o.placeholder = _('Unmodified');
 
@@ -613,6 +621,20 @@ return view.extend({
 
         o = s.taboption('mixin_file_content', form.Flag, 'mixin_file_content', _('Enable'), _('Please go to the editor tab to edit the file for mixin'));
         o.rmempty = false;
+
+        s = m.section(form.NamedSection, 'procd', 'procd', _('Concord Runtime Config'));
+
+        o = s.option(form.Value, 'concord_memory_limit', _('Concord Memory Limit'), _('Optional memory limit passed to Concord (--memory-limit). Accepts raw bytes or suffixes like 256M, 512M, 1G. Leave empty for unlimited.'));
+        o.placeholder = _('Unlimited');
+        o.validate = function (section_id, value) {
+            if (!value || value.trim() === '') {
+                return true;
+            }
+            if (/^[0-9]+([KkMmGg]([Ii]?[Bb])?)?$/.test(value.trim())) {
+                return true;
+            }
+            return _('Expecting raw bytes or a size with K/M/G suffix (e.g. 256M, 512M, 1G).');
+        };
 
         return m.render();
     }

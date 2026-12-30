@@ -1,8 +1,6 @@
 # Mixin File
-# You can set any mihomo profile's config at here, it will mixin to the profile.
-# Mixin file have lower priority than the LuCI mixin options.
-#
-# Mihomo's Wiki: https://wiki.metacubex.one
+# You can set any Concord (Clash-compatible) profile config here; it will be merged into the profile.
+# Mixin file has lower priority than LuCI mixin options.
 #
 # For example:
 #

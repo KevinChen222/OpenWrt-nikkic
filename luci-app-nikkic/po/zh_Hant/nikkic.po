@@ -980,9 +980,9 @@ msgstr "檢查設定檔"
 msgid "Total"
 msgstr "總計"
 
-#: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/app.js:38
-msgid "Transparent Proxy with Mihomo on OpenWrt."
-msgstr "在 OpenWrt 上使用 Mihomo 進行透明代理。"
+#: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/app.js
+msgid "Transparent Proxy with Concord on OpenWrt."
+msgstr "在 OpenWrt 上使用 Concord 進行透明代理。"
 
 #: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/mixin.js:347
 #: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/mixin.js:481
@@ -1141,3 +1141,145 @@ msgstr "使用者名稱"
 #: applications/luci-app-nikkic/htdocs/luci-static/resources/view/nikkic/app.js:128
 msgid "procd Config"
 msgstr "procd 設定"
+
+msgid "Pre-flight"
+msgstr "設定預檢"
+
+msgid "Kill-Switch On"
+msgstr "開啟斷網鎖"
+
+msgid "Restarting"
+msgstr "正在重新啟動"
+
+msgid "Verifying"
+msgstr "就緒驗證"
+
+msgid "Done"
+msgstr "已完成"
+
+msgid "Completed"
+msgstr "已完成"
+
+msgid "Failed"
+msgstr "失敗"
+
+msgid "In Progress"
+msgstr "進行中"
+
+msgid "Idle"
+msgstr "閒置"
+
+msgid "Phase"
+msgstr "目前階段"
+
+msgid "Elapsed"
+msgstr "耗時"
+
+msgid "WAN Kill-Switch: Active"
+msgstr "WAN 斷網鎖：已啟用"
+
+msgid "WAN Kill-Switch: Inactive"
+msgstr "WAN 斷網鎖：未啟用"
+
+msgid "Safe Restart Status"
+msgstr "安全重啟狀態"
+
+msgid "WARNING: Safe restart failed and WAN was automatically unlocked by the failsafe. Traffic is currently on direct WAN WITHOUT proxy protection!"
+msgstr "警告：安全重啟失敗，保護機制已自動解除 WAN 斷網鎖。目前流量處於直連 WAN 狀態，無代理保護！"
+
+msgid "Manual Unlock WAN"
+msgstr "手動解鎖 WAN"
+
+msgid "Safe Restart Log Tail"
+msgstr "安全重啟日誌尾部"
+
+msgid "WAN kill-switch unlocked."
+msgstr "WAN 斷網鎖已解鎖。"
+
+msgid "Manual Unlock WAN Failed"
+msgstr "手動解鎖 WAN 失敗"
+
+msgid "Failed to unlock WAN kill-switch."
+msgstr "解除 WAN 斷網鎖失敗。"
+
+msgid "Safe Restart (Leak-Proof)"
+msgstr "安全重啟（防洩漏）"
+
+msgid "Safe Restart"
+msgstr "安全重啟"
+
+msgid "A safe restart is already in progress."
+msgstr "已有安全重啟作業正在進行中。"
+
+msgid "Safe Restart Unavailable"
+msgstr "安全重啟不可用"
+
+msgid "nikkic-safe-restart is not installed."
+msgstr "未安裝 nikkic-safe-restart。"
+
+msgid "Safe Restart Failed"
+msgstr "安全重啟失敗"
+
+msgid "Failed to start safe restart."
+msgstr "啟動安全重啟失敗。"
+
+msgid "Update Dashboard (Official Zashboard)"
+msgstr "更新面板（官方 Zashboard）"
+
+msgid "Official Zashboard updated successfully."
+msgstr "官方 Zashboard 面板更新成功。"
+
+msgid "Update Dashboard Failed"
+msgstr "更新面板失敗"
+
+msgid "Failed to update dashboard."
+msgstr "更新面板失敗。"
+
+msgid "Concord Memory Limit"
+msgstr "Concord 記憶體限制"
+
+msgid "Optional memory limit passed to Concord (--memory-limit). Accepts raw bytes or suffixes like 256M, 512M, 1G. Leave empty for unlimited."
+msgstr "傳遞給 Concord（--memory-limit）的可選記憶體上限。支援純位元組數或帶單位尾碼（如 256M、512M、1G），留空代表不限制。"
+
+msgid "Expecting raw bytes or a size with K/M/G suffix (e.g. 256M, 512M, 1G)."
+msgstr "請輸入純位元組數或帶 K/M/G 尾碼的大小（例如 256M、512M、1G）。"
+
+msgid "Mixin Mode"
+msgstr "混入模式"
+
+msgid "Controls how UCI options override the profile YAML. Minimal (recommended) only injects API listen, secret, UI path, and log level while keeping DNS/FakeIP/IPv6/TUN/Sniffer/ports from your profile intact."
+msgstr "控制 UCI 選項覆寫設定檔 YAML 的程度。精簡模式（建議）僅注入 API 監聽、密鑰、面板路徑與日誌等級，完整保留設定檔中的 DNS/FakeIP/IPv6/TUN/嗅探/連接埠。"
+
+msgid "Off (Raw Profile Only)"
+msgstr "關閉（僅使用原始設定）"
+
+msgid "Minimal (API / UI / Log Only)"
+msgstr "精簡（僅注入 API / 面板 / 日誌）"
+
+msgid "Full (Override All Mixin Options)"
+msgstr "完整（覆寫全部混入選項）"
+
+msgid "Routing Mode"
+msgstr "代理路由模式"
+
+msgid "Only applied when Mixin Mode is set to Full."
+msgstr "僅在混入模式設為「完整」時生效。"
+
+msgid "Relative subdirectory under /etc/nikkic/run (e.g. ui). Must be a real directory; do not set to . or a symlink."
+msgstr "/etc/nikkic/run 下的相對子目錄名（如 ui）。必須為真實目錄，禁止設為 . 或符號連結。"
+
+msgid "Ignored by Concord (leave empty so dashboard stays at /ui/)."
+msgstr "Concord 會忽略此項（請留空以維持面板路徑於 /ui/）。"
+
+msgid "Download URL used by Update Dashboard (Official Zashboard dist.zip recommended)."
+msgstr "「更新面板」按鈕使用的下載位址（建議使用官方 Zashboard dist.zip）。"
+
+msgid "Zashboard (Official Release)"
+msgstr "Zashboard（官方正式版）"
+
+msgid "Ignored by Concord."
+msgstr "Concord 會忽略此項。"
+
+msgid "Concord Runtime Config"
+msgstr "Concord 執行時期設定"
+

@@ -5,7 +5,12 @@
             "uci": [ "nikkic" ],
             "ubus": {
                 "rc": [ "*" ],
-                "luci.nikkic": [ "*" ]
+                "luci.nikkic": [
+                    "version",
+                    "profile",
+                    "safe_restart_status",
+                    "get_identifiers"
+                ]
             },
             "file": {
                 "/etc/nikkic/profiles/*.yaml": ["read"],
@@ -22,6 +27,17 @@
         },
         "write": {
             "uci": [ "nikkic" ],
+            "ubus": {
+                "rc": [ "*" ],
+                "luci.nikkic": [
+                    "safe_restart",
+                    "safe_restart_unlock",
+                    "update_dashboard",
+                    "update_subscription",
+                    "api",
+                    "debug"
+                ]
+            },
             "file": {
                 "/etc/nikkic/profiles/*.yaml": ["write"],
                 "/etc/nikkic/profiles/*.yml": ["write"],
