@@ -162,9 +162,20 @@ function desensitize_proxies(proxies) {
 
 function desensitize_profile() {
 	let profile = {};
-	const process = popen("yq -M -p yaml -o json /etc/nikkic/run/config.yaml");
+	const process = popen("yq -M -p yaml -o json '.' /etc/nikkic/run/config.yaml");
 	if (process) {
-		profile = json(process);
+		const raw = process.read("all");
+		process.close();
+		if (raw && length(trim(raw)) > 0) {
+			try {
+				profile = json(raw);
+			} catch (e) {
+				return {};
+			}
+		}
+		if (type(profile) != "object") {
+			return {};
+		}
 		if (exists(profile, "secret")) {
 			profile["secret"] = "*";
 		}
@@ -184,7 +195,6 @@ function desensitize_profile() {
 		if (exists(profile, "proxies")) {
 			desensitize_proxies(profile["proxies"]);
 		}
-		process.close();
 	}
 	return profile;
 }

@@ -25,6 +25,8 @@ const MIXIN_FILE_PATH = '/etc/nikkic/mixin.yaml';
 const MIXIN_UC = '/etc/nikkic/ucode/mixin.uc';
 const CONCORD_BIN = '/usr/libexec/nikkic/concord';
 const SELF_BIN = '/usr/libexec/nikkic-safe-restart';
+const CGROUP_SERVICES_DIR = '/sys/fs/cgroup/services';
+const CGROUP_NIKKIC_DIR = '/sys/fs/cgroup/services/nikkic';
 
 const EXIT_CONFLICT = 49;
 const EXIT_PREFLIGHT_FAIL = 42;
@@ -109,6 +111,16 @@ function run_stdin_capture(cmd, input_str) {
 
 function is_killswitch_active() {
 	return run_quiet(`/usr/sbin/nft list table inet ${KILLSWITCH_TABLE}`) == 0;
+}
+
+function ensure_nikkic_cgroup() {
+	if (stat(CGROUP_SERVICES_DIR) == null) {
+		return false;
+	}
+	if (stat(CGROUP_NIKKIC_DIR) != null) {
+		return false;
+	}
+	return mkdir(CGROUP_NIKKIC_DIR, 0o700) == true;
 }
 
 function is_job_locked() {
@@ -402,7 +414,7 @@ function synthesize_preflight_yaml(uci, profile_path, tmp_cfg, core_only, proxy_
 		if (!write_private_file(tmp_mixin_json, uc_res.out)) {
 			return { ok: false, error: 'Failed to write private mixin temp file.' };
 		}
-		const conv_res = run_capture(`yq -M -p json -o yaml ${sh_quote(tmp_mixin_json)} 2>&1`);
+		const conv_res = run_capture(`yq -M -p json -o yaml '.' ${sh_quote(tmp_mixin_json)} 2>&1`);
 		unlink(tmp_mixin_json);
 		if (conv_res.rc != 0) {
 			return { ok: false, error: `Failed to convert mixin JSON to YAML: ${trim(redact_text(conv_res.out))}` };
@@ -497,7 +509,7 @@ function run_preflight() {
 	}
 
 	let profile = null;
-	const json_res = run_capture(`yq -M -p yaml -o json ${sh_quote(tmp_cfg)} 2>&1`);
+	const json_res = run_capture(`yq -M -p yaml -o json '.' ${sh_quote(tmp_cfg)} 2>&1`);
 	if (json_res.rc != 0) {
 		unlink(tmp_cfg);
 		return { ok: false, error: `Profile YAML parse error: ${trim(redact_text(json_res.out))}` };
@@ -855,6 +867,7 @@ function execute_workflow(job_id) {
 		return fail_before_killswitch(st, 'Failed to write killswitch job marker file.');
 	}
 
+	ensure_nikkic_cgroup();
 	const wan_devs = get_wan_devices();
 	const nft_script = build_killswitch_nft(wan_devs);
 	const nft_apply = run_stdin_capture('/usr/sbin/nft -f -', nft_script);
@@ -1007,9 +1020,13 @@ function cmd_status() {
 }
 
 function cmd_dry_run_nft() {
+	const created_cgroup = ensure_nikkic_cgroup();
 	const wan_devs = get_wan_devices();
 	const nft_script = build_killswitch_nft(wan_devs);
 	const res = run_stdin_capture('/usr/sbin/nft -c -f -', nft_script);
+	if (created_cgroup) {
+		run_quiet(`rmdir ${sh_quote(CGROUP_NIKKIC_DIR)}`);
+	}
 	const out = {
 		ok: res.rc == 0,
 		wan_devs: wan_devs,

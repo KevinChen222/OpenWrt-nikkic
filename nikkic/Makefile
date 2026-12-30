@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nikkic
 PKG_VERSION:=2026.12.12
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_LICENSE:=GPL3.0+
 PKG_MAINTAINER:=Joseph Mory <morytyann@gmail.com>
@@ -14,7 +14,7 @@ define Package/nikkic
   CATEGORY:=Network
   TITLE:=Transparent Proxy with Concord on OpenWrt.
   URL:=https://github.com/KevinChen222/OpenWrt-nikkic
-  DEPENDS:=+ca-bundle +curl +yq +unzip +flock firewall4 +ip-full +kmod-inet-diag +kmod-nft-socket +kmod-nft-tproxy +kmod-tun +kmod-dummy +concord-core
+  DEPENDS:=+ca-bundle +curl +yq +unzip firewall4 +ip-full +kmod-inet-diag +kmod-nft-socket +kmod-nft-tproxy +kmod-tun +kmod-dummy +concord-core
 endef
 
 define Package/nikkic/conffiles

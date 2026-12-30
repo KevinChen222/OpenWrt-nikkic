@@ -1,4 +1,4 @@
-import { readfile, popen } from 'fs';
+import { access, readfile, popen } from 'fs';
 
 export function shellquote(s) {
 	return `'${replace(s, "'", "'\\''")}'`;
@@ -82,10 +82,22 @@ export function get_cgroups() {
 
 export function load_profile() {
 	let result = {};
-	const process = popen('yq -M -p yaml -o json /etc/nikkic/run/config.yaml');
+	const filepath = '/etc/nikkic/run/config.yaml';
+	if (!access(filepath, 'r')) {
+		return result;
+	}
+	const process = popen(`yq -M -p yaml -o json '.' ${filepath}`);
 	if (process) {
-		result = json(process.read('all'));
+		const raw = process.read('all');
 		process.close();
+		if (raw && length(trim(raw)) > 0) {
+			try {
+				const parsed = json(raw);
+				if (type(parsed) == 'object') {
+					result = parsed;
+				}
+			} catch (e) {}
+		}
 	}
 	return result;
 };
