@@ -21,6 +21,11 @@
                 "/etc/nikkic/run/config.yaml": ["read"],
                 "/etc/nikkic/run/providers/rule/*": ["read"],
                 "/etc/nikkic/run/providers/proxy/*": ["read"],
+                "/etc/nikkic/run/rules/*.yaml": ["read"],
+                "/etc/nikkic/run/rules/*.yml": ["read"],
+                "/etc/nikkic/run/rules/*.list": ["read"],
+                "/etc/nikkic/run/rules/*.txt": ["read"],
+                "/etc/nikkic/run/proxies/*": ["read"],
                 "/var/log/nikkic/*.log": ["read"],
                 "/tmp/log/nikkic/*.log": ["read"]
             }
@@ -47,6 +52,11 @@
                 "/etc/nikkic/run/config.yaml": ["write"],
                 "/etc/nikkic/run/providers/rule/*": ["write"],
                 "/etc/nikkic/run/providers/proxy/*": ["write"],
+                "/etc/nikkic/run/rules/*.yaml": ["write"],
+                "/etc/nikkic/run/rules/*.yml": ["write"],
+                "/etc/nikkic/run/rules/*.list": ["write"],
+                "/etc/nikkic/run/rules/*.txt": ["write"],
+                "/etc/nikkic/run/proxies/*": ["write"],
                 "/var/log/nikkic/*.log": ["write"],
                 "/tmp/log/nikkic/*.log": ["write"]
             }

@@ -82,6 +82,7 @@ return view.extend({
         o.value('clash');
         o.value('clash.meta');
         o.value('mihomo');
+        o.value('concord');
 
         o = s.option(form.ListValue, 'prefer', _('Prefer'));
         o.default = 'remote';

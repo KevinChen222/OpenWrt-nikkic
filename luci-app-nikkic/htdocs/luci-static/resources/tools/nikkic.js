@@ -97,6 +97,8 @@ const runProfilePath = `${runDir}/config.yaml`;
 const providersDir = `${runDir}/providers`;
 const ruleProvidersDir = `${providersDir}/rule`;
 const proxyProvidersDir = `${providersDir}/proxy`;
+const rulesDir = `${runDir}/rules`;
+const proxiesDir = `${runDir}/proxies`;
 const logDir = `/var/log/nikkic`;
 const appLogPath = `${logDir}/app.log`;
 const coreLogPath = `${logDir}/core.log`;
@@ -112,6 +114,8 @@ return baseclass.extend({
     runProfilePath: runProfilePath,
     ruleProvidersDir: ruleProvidersDir,
     proxyProvidersDir: proxyProvidersDir,
+    rulesDir: rulesDir,
+    proxiesDir: proxiesDir,
     appLogPath: appLogPath,
     coreLogPath: coreLogPath,
     debugLogPath: debugLogPath,
@@ -237,11 +241,58 @@ return baseclass.extend({
     },
 
     listRuleProviders: function () {
-        return L.resolveDefault(fs.list(this.ruleProvidersDir), []);
+        return Promise.all([
+            L.resolveDefault(fs.list(this.ruleProvidersDir), []),
+            L.resolveDefault(fs.list(this.rulesDir), []),
+        ]).then((results) => {
+            const items = [];
+            const dirs = [
+                { dir: this.ruleProvidersDir, prefix: 'providers/rule', entries: results[0] },
+                { dir: this.rulesDir, prefix: 'rules', entries: results[1] },
+            ];
+            for (const { dir, prefix, entries } of dirs) {
+                for (const entry of entries || []) {
+                    if (!entry || !entry.name || entry.type === 'directory') {
+                        continue;
+                    }
+                    if (/\.mrs$/i.test(entry.name)) {
+                        continue;
+                    }
+                    items.push({
+                        name: `${prefix}/${entry.name}`,
+                        path: `${dir}/${entry.name}`,
+                    });
+                }
+            }
+            items.sort((a, b) => a.name.localeCompare(b.name));
+            return items;
+        });
     },
 
     listProxyProviders: function () {
-        return L.resolveDefault(fs.list(this.proxyProvidersDir), []);
+        return Promise.all([
+            L.resolveDefault(fs.list(this.proxyProvidersDir), []),
+            L.resolveDefault(fs.list(this.proxiesDir), []),
+        ]).then((results) => {
+            const items = [];
+            const dirs = [
+                { dir: this.proxyProvidersDir, prefix: 'providers/proxy', entries: results[0] },
+                { dir: this.proxiesDir, prefix: 'proxies', entries: results[1] },
+            ];
+            for (const { dir, prefix, entries } of dirs) {
+                for (const entry of entries || []) {
+                    if (!entry || !entry.name || entry.type === 'directory') {
+                        continue;
+                    }
+                    items.push({
+                        name: `${prefix}/${entry.name}`,
+                        path: `${dir}/${entry.name}`,
+                    });
+                }
+            }
+            items.sort((a, b) => a.name.localeCompare(b.name));
+            return items;
+        });
     },
 
     getAppLog: function () {

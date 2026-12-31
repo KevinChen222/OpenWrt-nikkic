@@ -101,10 +101,7 @@ return view.extend({
 
         s.tab('external_control', _('External Control Config'));
 
-        o = s.taboption('external_control', form.Value, 'ui_path', _('UI Path'), _('Relative subdirectory under /etc/nikkic/run (e.g. ui). Must be a real directory; do not set to . or a symlink.'));
-        o.placeholder = _('Unmodified');
-
-        o = s.taboption('external_control', form.Value, 'ui_name', _('UI Name'), _('Ignored by Concord (leave empty so dashboard stays at /ui/).'));
+        o = s.taboption('external_control', form.Value, 'ui_path', _('UI Path'), _('Relative subdirectory under /etc/nikkic/run (e.g. ui). Must be a real directory; do not set to . or a symlink. Concord always serves the dashboard at /ui/.'));
         o.placeholder = _('Unmodified');
 
         o = s.taboption('external_control', form.Value, 'ui_url', _('UI Url'), _('Download URL used by Update Dashboard (Official Zashboard dist.zip recommended).'));
@@ -117,19 +114,6 @@ return view.extend({
 
         o = s.taboption('external_control', form.Value, 'api_listen', _('API Listen'));
         o.datatype = 'ipaddrport(1)';
-        o.placeholder = _('Unmodified');
-
-        o = s.taboption('external_control', form.Value, 'api_tls_listen', _('API TLS Listen'), _('Ignored by Concord.'));
-        o.datatype = 'ipaddrport(1)';
-        o.placeholder = _('Unmodified');
-
-        o = s.taboption('external_control', form.Value, 'api_tls_cert', _('API TLS Cert'), _('Ignored by Concord.'));
-        o.placeholder = _('Unmodified');
-
-        o = s.taboption('external_control', form.Value, 'api_tls_key', _('API TLS Key'), _('Ignored by Concord.'));
-        o.placeholder = _('Unmodified');
-
-        o = s.taboption('external_control', form.Value, 'api_tls_ech_key', _('API TLS ECH Key'), _('Ignored by Concord.'));
         o.placeholder = _('Unmodified');
 
         o = s.taboption('external_control', form.Value, 'api_secret', _('API Secret'));
@@ -202,25 +186,7 @@ return view.extend({
         o = s.taboption('tun', form.Value, 'tun_device', _('Device Name'));
         o.placeholder = _('Unmodified');
 
-        o = s.taboption('tun', form.ListValue, 'tun_stack', _('Stack'), _('Ignored by Concord.'));
-        o.optional = true;
-        o.placeholder = _('Unmodified');
-        o.value('system', 'System');
-        o.value('gvisor', 'gVisor');
-        o.value('mixed', 'Mixed');
-        o.value('mips', 'Mips');
-
         o = s.taboption('tun', form.Value, 'tun_mtu', _('MTU'));
-        o.datatype = 'uinteger';
-        o.placeholder = _('Unmodified');
-
-        o = s.taboption('tun', form.ListValue, 'tun_gso', _('GSO'), _('Ignored by Concord.'));
-        o.optional = true;
-        o.placeholder = _('Unmodified');
-        o.value('0', _('Disable'));
-        o.value('1', _('Enable'));
-
-        o = s.taboption('tun', form.Value, 'tun_gso_max_size', _('GSO Max Size'), _('Ignored by Concord.'));
         o.datatype = 'uinteger';
         o.placeholder = _('Unmodified');
 
@@ -580,42 +546,6 @@ return view.extend({
         so.depends('type', /IP-CIDR6?/i);
         so.depends('type', /IP-ASN/i);
         so.depends('type', /GEOIP/i);
-
-        s.tab('geox', _('GeoX Config'));
-
-        o = s.taboption('geox', form.ListValue, 'geoip_format', _('GeoIP Format'));
-        o.optional = true;
-        o.placeholder = _('Unmodified');
-        o.value('dat', 'DAT');
-        o.value('mmdb', 'MMDB');
-
-        o = s.taboption('geox', form.ListValue, 'geodata_loader', _('GeoData Loader'));
-        o.optional = true;
-        o.placeholder = _('Unmodified');
-        o.value('standard', _('Standard Loader'));
-        o.value('memconservative', _('Memory Conservative Loader'));
-
-        o = s.taboption('geox', form.Value, 'geosite_url', _('GeoSite Url'));
-        o.placeholder = _('Unmodified');
-
-        o = s.taboption('geox', form.Value, 'geoip_mmdb_url', _('GeoIP(MMDB) Url'));
-        o.placeholder = _('Unmodified');
-
-        o = s.taboption('geox', form.Value, 'geoip_dat_url', _('GeoIP(DAT) Url'));
-        o.placeholder = _('Unmodified');
-
-        o = s.taboption('geox', form.Value, 'geoip_asn_url', _('GeoIP(ASN) Url'));
-        o.placeholder = _('Unmodified');
-
-        o = s.taboption('geox', form.ListValue, 'geox_auto_update', _('GeoX Auto Update'));
-        o.optional = true;
-        o.placeholder = _('Unmodified');
-        o.value('0', _('Disable'));
-        o.value('1', _('Enable'));
-
-        o = s.taboption('geox', form.Value, 'geox_update_interval', _('GeoX Update Interval'));
-        o.datatype = 'uinteger';
-        o.placeholder = _('Unmodified');
 
         s.tab('mixin_file_content', _('Mixin File Content'));
 

@@ -1276,3 +1276,12 @@ msgstr ""
 msgid "Concord Runtime Config"
 msgstr ""
 
+msgid "Relative subdirectory under /etc/nikkic/run (e.g. ui). Must be a real directory; do not set to . or a symlink. Concord always serves the dashboard at /ui/."
+msgstr ""
+
+msgid "Safe restart is unavailable; falling back to standard service restart."
+msgstr ""
+
+msgid "Safe restart started. Check the App Config page for live progress."
+msgstr ""
+

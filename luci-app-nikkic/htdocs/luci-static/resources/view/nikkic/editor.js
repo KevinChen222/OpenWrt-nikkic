@@ -2,6 +2,7 @@
 'require form';
 'require view';
 'require uci';
+'require ui';
 'require fs';
 'require tools.nikkic as nikkic';
 
@@ -38,11 +39,11 @@ return view.extend({
         };
 
         for (const ruleProvider of ruleProviders) {
-            o.value(nikkic.ruleProvidersDir + '/' + ruleProvider.name, _('Rule Provider:') + ruleProvider.name);
+            o.value(ruleProvider.path, _('Rule Provider:') + ruleProvider.name);
         };
 
         for (const proxyProvider of proxyProviders) {
-            o.value(nikkic.proxyProvidersDir + '/' + proxyProvider.name, _('Proxy Provider:') + proxyProvider.name);
+            o.value(proxyProvider.path, _('Proxy Provider:') + proxyProvider.name);
         };
 
         o.value(nikkic.mixinFilePath, _('File for Mixin'));
@@ -72,8 +73,22 @@ return view.extend({
         return m.render();
     },
     handleSaveApply: function (ev, mode) {
-        return this.handleSave(ev).finally(function () {
-            return mode === '0' ? nikkic.reload() : nikkic.restart();
+        return this.handleSave(ev).then(function () {
+            return nikkic.safeRestart().then(function (res) {
+                if (res && res.supported === false) {
+                    ui.addNotification(_('Safe Restart Unavailable'), E('p', _('Safe restart is unavailable; falling back to standard service restart.')), 'warning');
+                    return nikkic.restart();
+                }
+                if (res && res.conflict) {
+                    ui.addNotification(_('Safe Restart'), E('p', _('A safe restart is already in progress.')), 'info');
+                } else if (res && !res.ok && res.state !== 'running') {
+                    ui.addNotification(_('Safe Restart Failed'), E('p', res.error || _('Failed to start safe restart.')), 'danger');
+                } else {
+                    ui.addNotification(_('Safe Restart'), E('p', res?.message || _('Safe restart started. Check the App Config page for live progress.')), 'info');
+                }
+            }).catch(function (err) {
+                ui.addNotification(_('Safe Restart Failed'), E('p', String(err)), 'danger');
+            });
         });
     },
     handleReset: null

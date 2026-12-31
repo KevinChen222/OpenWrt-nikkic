@@ -1283,3 +1283,12 @@ msgstr "Concord 会忽略此项。"
 msgid "Concord Runtime Config"
 msgstr "Concord 运行时配置"
 
+msgid "Relative subdirectory under /etc/nikkic/run (e.g. ui). Must be a real directory; do not set to . or a symlink. Concord always serves the dashboard at /ui/."
+msgstr "/etc/nikkic/run 下的相对子目录名（如 ui）。必须为真实目录，禁止设为 . 或软链接。Concord 始终在 /ui/ 根路径提供面板。"
+
+msgid "Safe restart is unavailable; falling back to standard service restart."
+msgstr "安全重启不可用，正在回退到标准服务重启。"
+
+msgid "Safe restart started. Check the App Config page for live progress."
+msgstr "已启动安全重启，请前往“插件配置”页面查看实时进度。"
+
