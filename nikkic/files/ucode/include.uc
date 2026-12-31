@@ -101,3 +101,79 @@ export function load_profile() {
 	}
 	return result;
 };
+
+export function parse_listen_address(addr) {
+	if (type(addr) != 'string') {
+		return null;
+	}
+	const s = trim(addr);
+	if (length(s) == 0) {
+		return null;
+	}
+
+	let host = '';
+	let port_str = '';
+	let bracketed = false;
+
+	if (substr(s, 0, 1) == '[') {
+		const close = index(s, ']');
+		if (close <= 1 || substr(s, close + 1, 1) != ':') {
+			return null;
+		}
+		host = substr(s, 1, close - 1);
+		port_str = substr(s, close + 2);
+		bracketed = true;
+		if (index(host, ':') < 0 || !match(host, /^[0-9a-fA-F:.]+$/)) {
+			return null;
+		}
+	} else {
+		if (index(s, ']') >= 0) {
+			return null;
+		}
+		const colon = rindex(s, ':');
+		if (colon < 0 || index(s, ':') != colon) {
+			return null;
+		}
+		host = substr(s, 0, colon);
+		port_str = substr(s, colon + 1);
+	}
+
+	if (!match(port_str, /^[0-9]+$/)) {
+		return null;
+	}
+	const port = int(port_str);
+	if (port < 1 || port > 65535) {
+		return null;
+	}
+
+	const lc_host = lc(host);
+	if (lc_host == '' || lc_host == '::' || lc_host == '0:0:0:0:0:0:0:0') {
+		return { host: host, port: port, ipv4: true, ipv6: true, loopback: false };
+	}
+	if (lc_host == '0.0.0.0') {
+		return { host: host, port: port, ipv4: true, ipv6: false, loopback: false };
+	}
+	if (lc_host == '::1' || lc_host == '0:0:0:0:0:0:0:1') {
+		return { host: host, port: port, ipv4: false, ipv6: true, loopback: true };
+	}
+	if (bracketed || index(lc_host, ':') >= 0) {
+		return { host: host, port: port, ipv4: false, ipv6: true, loopback: false };
+	}
+	if (lc_host == 'localhost') {
+		return { host: host, port: port, ipv4: true, ipv6: false, loopback: true };
+	}
+
+	const octets = split(host, '.');
+	if (length(octets) != 4) {
+		return null;
+	}
+	for (let o in octets) {
+		if (!match(o, /^[0-9]+$/) || int(o) > 255) {
+			return null;
+		}
+	}
+	if (match(host, /^127\./)) {
+		return { host: host, port: port, ipv4: true, ipv6: false, loopback: true };
+	}
+	return { host: host, port: port, ipv4: true, ipv6: false, loopback: false };
+};

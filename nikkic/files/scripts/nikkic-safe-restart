@@ -6,7 +6,7 @@ import { access, chmod, mkdir, open, popen, readfile, readlink, rename, stat, un
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 
-const ENGINE_VERSION = '1.1.0';
+const ENGINE_VERSION = '1.2.0';
 const KILLSWITCH_MAX_SEC = 30;
 const KILLSWITCH_WATCHDOG_SEC = 35;
 
@@ -352,6 +352,82 @@ function parse_listen_port(listen_str) {
 	return int(substr(listen_str, idx + 1));
 }
 
+function parse_listen_address(addr) {
+	if (type(addr) != 'string') {
+		return null;
+	}
+	const s = trim(addr);
+	if (length(s) == 0) {
+		return null;
+	}
+
+	let host = '';
+	let port_str = '';
+	let bracketed = false;
+
+	if (substr(s, 0, 1) == '[') {
+		const close = index(s, ']');
+		if (close <= 1 || substr(s, close + 1, 1) != ':') {
+			return null;
+		}
+		host = substr(s, 1, close - 1);
+		port_str = substr(s, close + 2);
+		bracketed = true;
+		if (index(host, ':') < 0 || !match(host, /^[0-9a-fA-F:.]+$/)) {
+			return null;
+		}
+	} else {
+		if (index(s, ']') >= 0) {
+			return null;
+		}
+		const colon = rindex(s, ':');
+		if (colon < 0 || index(s, ':') != colon) {
+			return null;
+		}
+		host = substr(s, 0, colon);
+		port_str = substr(s, colon + 1);
+	}
+
+	if (!match(port_str, /^[0-9]+$/)) {
+		return null;
+	}
+	const port = int(port_str);
+	if (port < 1 || port > 65535) {
+		return null;
+	}
+
+	const lc_host = lc(host);
+	if (lc_host == '' || lc_host == '::' || lc_host == '0:0:0:0:0:0:0:0') {
+		return { host: host, port: port, ipv4: true, ipv6: true, loopback: false };
+	}
+	if (lc_host == '0.0.0.0') {
+		return { host: host, port: port, ipv4: true, ipv6: false, loopback: false };
+	}
+	if (lc_host == '::1' || lc_host == '0:0:0:0:0:0:0:1') {
+		return { host: host, port: port, ipv4: false, ipv6: true, loopback: true };
+	}
+	if (bracketed || index(lc_host, ':') >= 0) {
+		return { host: host, port: port, ipv4: false, ipv6: true, loopback: false };
+	}
+	if (lc_host == 'localhost') {
+		return { host: host, port: port, ipv4: true, ipv6: false, loopback: true };
+	}
+
+	const octets = split(host, '.');
+	if (length(octets) != 4) {
+		return null;
+	}
+	for (let o in octets) {
+		if (!match(o, /^[0-9]+$/) || int(o) > 255) {
+			return null;
+		}
+	}
+	if (match(host, /^127\./)) {
+		return { host: host, port: port, ipv4: true, ipv6: false, loopback: true };
+	}
+	return { host: host, port: port, ipv4: true, ipv6: false, loopback: false };
+}
+
 function find_listener(listeners, name, expected_type) {
 	if (type(listeners) != 'array') return null;
 	for (let l in listeners) {
@@ -526,13 +602,23 @@ function run_preflight() {
 	}
 
 	let dns_port = 0;
+	let dns_listen_ipv4 = false;
+	let dns_listen_ipv6 = false;
 	let redirect_port = 0;
 	let tproxy_port = 0;
 	let tun_device = '';
 
 	if (profile?.dns?.enable && profile?.dns?.listen) {
-		dns_port = parse_listen_port(profile.dns.listen);
+		const dns_info = parse_listen_address(profile.dns.listen);
+		if (dns_info) {
+			dns_port = dns_info.port;
+			dns_listen_ipv4 = dns_info.ipv4;
+			dns_listen_ipv6 = dns_info.ipv6;
+		}
 	}
+	const effective_ipv4_dns_hijack = !!(ipv4_dns_hijack && dns_listen_ipv4);
+	const effective_ipv6_dns_hijack = !!(ipv6_dns_hijack && dns_listen_ipv6);
+
 	if (profile['redir-port']) {
 		redirect_port = int(profile['redir-port']);
 	} else {
@@ -553,9 +639,15 @@ function run_preflight() {
 	}
 
 	if (!core_only && proxy_enabled) {
-		if ((ipv4_dns_hijack || ipv6_dns_hijack) && dns_port <= 0) {
-			unlink(tmp_cfg);
-			return { ok: false, error: 'DNS hijack is enabled, but dns.enable/dns.listen is missing or invalid.' };
+		if (ipv4_dns_hijack || ipv6_dns_hijack) {
+			if (dns_port <= 0) {
+				unlink(tmp_cfg);
+				return { ok: false, error: 'DNS hijack is enabled, but dns.enable/dns.listen is missing or invalid.' };
+			}
+			if (!effective_ipv4_dns_hijack && !effective_ipv6_dns_hijack) {
+				unlink(tmp_cfg);
+				return { ok: false, error: `DNS hijack address family mismatch: dns.listen (${profile.dns.listen}) cannot serve any enabled DNS hijack family.` };
+			}
 		}
 		if (tcp_mode == 'redirect' && redirect_port <= 0) {
 			unlink(tmp_cfg);
@@ -608,6 +700,10 @@ function run_preflight() {
 		mixin_mode: mixin_mode,
 		ipv4_dns_hijack: ipv4_dns_hijack,
 		ipv6_dns_hijack: ipv6_dns_hijack,
+		dns_listen_ipv4: dns_listen_ipv4,
+		dns_listen_ipv6: dns_listen_ipv6,
+		effective_ipv4_dns_hijack: effective_ipv4_dns_hijack,
+		effective_ipv6_dns_hijack: effective_ipv6_dns_hijack,
 		ipv4_proxy: ipv4_proxy,
 		ipv6_proxy: ipv6_proxy,
 		lan_proxy: lan_proxy,
@@ -629,11 +725,13 @@ function run_preflight() {
 	};
 }
 
-function is_port_listening(proto, port) {
+function is_port_listening(proto, port, family) {
 	if (!port || port <= 0) return true;
+	const fam = family ?? 'any';
 	const hex_port = sprintf(':%04X', port);
 	const expected_state = (proto == 'tcp') ? '0A' : '07';
-	for (let suffix in ['', '6']) {
+	const suffixes = (fam == 'ipv6') ? ['6'] : ['', '6'];
+	for (let suffix in suffixes) {
 		const content = readfile(`/proc/net/${proto}${suffix}`);
 		if (!content) continue;
 		const lines = split(content, '\n');
@@ -643,7 +741,13 @@ function is_port_listening(proto, port) {
 			const cols = split(line, /[[:space:]]+/);
 			if (length(cols) >= 4 && cols[3] == expected_state) {
 				const local = cols[1];
-				if (substr(local, length(local) - 5) == hex_port) {
+				if (length(local) >= 5 && substr(local, length(local) - 5) == hex_port) {
+					if (fam == 'ipv4' && suffix == '6') {
+						if (length(local) >= 37 && substr(local, 0, 32) == '00000000000000000000000000000000') {
+							return true;
+						}
+						continue;
+					}
 					return true;
 				}
 			}
@@ -755,9 +859,14 @@ function verify_once(ctx, prev_pid) {
 		if (ctx.udp_mode == 'tproxy' && !is_port_listening('udp', ctx.tproxy_port)) {
 			return { ok: false, pid: svc.pid, reason: `Waiting for UDP tproxy listener :${ctx.tproxy_port}...` };
 		}
-		if (ctx.ipv4_dns_hijack || ctx.ipv6_dns_hijack) {
-			if (!is_port_listening('tcp', ctx.dns_port) || !is_port_listening('udp', ctx.dns_port)) {
-				return { ok: false, pid: svc.pid, reason: `Waiting for DNS hijack listener :${ctx.dns_port}...` };
+		if (ctx.effective_ipv4_dns_hijack) {
+			if (!is_port_listening('tcp', ctx.dns_port, 'ipv4') || !is_port_listening('udp', ctx.dns_port, 'ipv4')) {
+				return { ok: false, pid: svc.pid, reason: `Waiting for IPv4 DNS hijack listener :${ctx.dns_port}...` };
+			}
+		}
+		if (ctx.effective_ipv6_dns_hijack) {
+			if (!is_port_listening('tcp', ctx.dns_port, 'ipv6') || !is_port_listening('udp', ctx.dns_port, 'ipv6')) {
+				return { ok: false, pid: svc.pid, reason: `Waiting for IPv6 DNS hijack listener :${ctx.dns_port}...` };
 			}
 		}
 	}
@@ -1047,6 +1156,10 @@ function cmd_preflight() {
 		mixin_mode: pf.mixin_mode ?? '',
 		tcp_mode: pf.tcp_mode ?? '',
 		udp_mode: pf.udp_mode ?? '',
+		dns_hijack_effective: {
+			ipv4: !!pf.effective_ipv4_dns_hijack,
+			ipv6: !!pf.effective_ipv6_dns_hijack
+		},
 		ports: {
 			dns: pf.dns_port ?? 0,
 			redirect: pf.redirect_port ?? 0,

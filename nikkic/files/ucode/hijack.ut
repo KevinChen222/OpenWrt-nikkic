@@ -5,7 +5,7 @@
 
 	import { cursor } from 'uci';
 	import { connect } from 'ubus';
-	import { uci_bool, uci_array, get_cgroups_version, get_users, get_groups, get_cgroups, load_profile } from '/etc/nikkic/ucode/include.uc';
+	import { uci_bool, uci_array, get_cgroups_version, get_users, get_groups, get_cgroups, load_profile, parse_listen_address } from '/etc/nikkic/ucode/include.uc';
 
 	const fw4 = require('fw4');
 
@@ -24,6 +24,7 @@
 	let tproxy_port;
 	let tun_device;
 	let dns_port;
+	let dns_listen_info = null;
 	let fake_ip_range;
 	let fake_ip6_range;
 
@@ -57,10 +58,11 @@
 	}
 
 	if (profile['dns']) {
-		const dns_listen = profile['dns']['listen'];
-		const dns_listen_rindex = rindex(dns_listen, ':');
-		if (dns_listen_rindex >= 0 && dns_listen_rindex + 1 < length(dns_listen)) {
-			dns_port = substr(dns_listen, dns_listen_rindex + 1);
+		if (profile['dns']['enable'] !== false) {
+			dns_listen_info = parse_listen_address(profile['dns']['listen']);
+			if (dns_listen_info) {
+				dns_port = dns_listen_info.port;
+			}
 		}
 		fake_ip_range = profile['dns']['fake-ip-range'];
 		fake_ip6_range = profile['dns']['fake-ip-range6'];
@@ -143,11 +145,14 @@
 	const tun_fw_mask = uci.get('nikkic', 'routing', 'tun_fw_mask') ?? '0xFF';
 	const tun_fw_umask = fw4.hex(~tun_fw_mask & 0xFFFFFFFF);
 
+	const effective_ipv4_dns_hijack = !!(ipv4_dns_hijack && dns_listen_info && dns_listen_info.ipv4);
+	const effective_ipv6_dns_hijack = !!(ipv6_dns_hijack && dns_listen_info && dns_listen_info.ipv6);
+
 	const dns_hijack_nfproto = [];
-	if (ipv4_dns_hijack) {
+	if (effective_ipv4_dns_hijack) {
 		push(dns_hijack_nfproto, 'ipv4');
 	}
-	if (ipv6_dns_hijack) {
+	if (effective_ipv6_dns_hijack) {
 		push(dns_hijack_nfproto, 'ipv6');
 	}
 
@@ -370,12 +375,12 @@ table inet nikkic {
 		meta nfproto @dns_hijack_nfproto meta l4proto { tcp, udp } th dport 53 counter {% if (access_control['dns']): %} redirect to :{{ dns_port }} {% else %} return {% endif %} #
 		{% else %}
 		{% if (length(access_control['ip']) > 0): %}
-		{% if (ipv4_dns_hijack): %}
+		{% if (effective_ipv4_dns_hijack): %}
 		meta l4proto { tcp, udp } ip saddr { {{ join(', ', access_control['ip']) }} } th dport 53 counter {% if (access_control['dns']): %} redirect to :{{ dns_port }} {% else %} return {% endif %} #
 		{% endif %}
 		{% endif %}
 		{% if (length(access_control['ip6']) > 0): %}
-		{% if (ipv6_dns_hijack): %}
+		{% if (effective_ipv6_dns_hijack): %}
 		meta l4proto { tcp, udp } ip6 saddr { {{ join(', ', access_control['ip6']) }} } th dport 53 counter {% if (access_control['dns']): %} redirect to :{{ dns_port }} {% else %} return {% endif %} #
 		{% endif %}
 		{% endif %}
@@ -422,7 +427,7 @@ table inet nikkic {
 		{% else %}
 		{% if (length(access_control['ip']) > 0): %}
 		{% if (access_control['dns']): %}
-		{% if (ipv4_dns_hijack): %}
+		{% if (effective_ipv4_dns_hijack): %}
 		meta l4proto { tcp, udp } ip saddr { {{ join(', ', access_control['ip']) }} } th dport 53 counter return #
 		{% endif %}
 		{% endif %}
@@ -432,7 +437,7 @@ table inet nikkic {
 		{% endif %}
 		{% if (length(access_control['ip6']) > 0): %}
 		{% if (access_control['dns']): %}
-		{% if (ipv6_dns_hijack): %}
+		{% if (effective_ipv6_dns_hijack): %}
 		meta l4proto { tcp, udp } ip6 saddr { {{ join(', ', access_control['ip6']) }} } th dport 53 counter return #
 		{% endif %}
 		{% endif %}
@@ -462,7 +467,7 @@ table inet nikkic {
 		{% else %}
 		{% if (length(access_control['ip']) > 0): %}
 		{% if (access_control['dns']): %}
-		{% if (ipv4_dns_hijack): %}
+		{% if (effective_ipv4_dns_hijack): %}
 		meta l4proto { tcp, udp } ip saddr { {{ join(', ', access_control['ip']) }} } th dport 53 counter return #
 		{% endif %}
 		{% endif %}
@@ -472,7 +477,7 @@ table inet nikkic {
 		{% endif %}
 		{% if (length(access_control['ip6']) > 0): %}
 		{% if (access_control['dns']): %}
-		{% if (ipv6_dns_hijack): %}
+		{% if (effective_ipv6_dns_hijack): %}
 		meta l4proto { tcp, udp } ip6 saddr { {{ join(', ', access_control['ip6']) }} } th dport 53 counter return #
 		{% endif %}
 		{% endif %}
@@ -528,6 +533,18 @@ table inet nikkic {
 		{% endif %}
 		{% endif %}
 	}
+
+	{% if (length(dns_hijack_nfproto) > 0 && dns_port): %}
+	chain nat_postrouting {
+		type nat hook postrouting priority srcnat - 1; policy accept;
+		{% if (effective_ipv4_dns_hijack): %}
+		oifname "lo" ct status dnat ip daddr 127.0.0.1 ip saddr != 127.0.0.1 meta l4proto udp th dport {{ dns_port }} counter snat ip to 127.0.0.1
+		{% endif %}
+		{% if (effective_ipv6_dns_hijack): %}
+		oifname "lo" ct status dnat ip6 daddr ::1 ip6 saddr != ::1 meta l4proto udp th dport {{ dns_port }} counter snat ip6 to ::1
+		{% endif %}
+	}
+	{% endif %}
 
 	chain mangle_output {
 		type route hook output priority mangle; policy accept;

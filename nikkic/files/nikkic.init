@@ -101,12 +101,13 @@ start_service() {
 	config_get tproxy_listener_name "core" "tproxy_listener_name"
 	config_get tun_listener_name "core" "tun_listener_name"
 	## proxy config
-	local proxy_enabled ipv4_dns_hijack ipv6_dns_hijack tcp_mode udp_mode
+	local proxy_enabled ipv4_dns_hijack ipv6_dns_hijack tcp_mode udp_mode lan_proxy
 	config_get_bool proxy_enabled "proxy" "enabled" 0
 	config_get_bool ipv4_dns_hijack "proxy" "ipv4_dns_hijack" 0
 	config_get_bool ipv6_dns_hijack "proxy" "ipv6_dns_hijack" 0
 	config_get tcp_mode "proxy" "tcp_mode"
 	config_get udp_mode "proxy" "udp_mode"
+	config_get_bool lan_proxy "proxy" "lan_proxy" 0
 	## log config
 	local log_scheduled_clear log_scheduled_clear_cron
 	config_get_bool log_scheduled_clear "log" "scheduled_clear" 0
@@ -218,6 +219,43 @@ start_service() {
 				log "App" "Exit."
 				return
 			fi
+			local dns_listen dns_host
+			dns_listen=$(yq -M '.dns.listen // ""' "$RUN_PROFILE_PATH")
+			case "$dns_listen" in
+			\[*\]:*)
+				dns_host="${dns_listen#\[}"
+				dns_host="${dns_host%%\]*}"
+				;;
+			*:*)
+				dns_host="${dns_listen%:*}"
+				;;
+			*)
+				dns_host=""
+				;;
+			esac
+			if [ -n "$dns_listen" ]; then
+				case "$dns_host" in
+				""|"::"|"0:0:0:0:0:0:0:0")
+					;;
+				*:*)
+					if [ "$ipv4_dns_hijack" = 1 ]; then
+						log "Proxy" "IPv4 DNS hijack skipped: dns.listen ($dns_listen) is IPv6-only; use [::]:<port> for dual-stack."
+					fi
+					;;
+				*)
+					if [ "$ipv6_dns_hijack" = 1 ]; then
+						log "Proxy" "IPv6 DNS hijack skipped: dns.listen ($dns_listen) is IPv4-only; use [::]:<port> for dual-stack."
+					fi
+					;;
+				esac
+				case "$dns_host" in
+				127.*|"::1"|"0:0:0:0:0:0:0:1")
+					if [ "$lan_proxy" = 1 ]; then
+						log "Proxy" "Warning: dns.listen ($dns_listen) binds loopback; LAN DNS hijack may fail."
+					fi
+					;;
+				esac
+			fi
 		fi
 		if [ "$tcp_mode" = "redirect" ]; then
 			if yq -M -e "(has(\"redir-port\") or (has(\"listeners\") and (.listeners | any_c(.name == \"$redirect_listener_name\" and .type == \"redir\")))) | not" "$RUN_PROFILE_PATH" > /dev/null 2>&1; then
@@ -289,7 +327,11 @@ start_service() {
 	## add restart cron if needed
 	if [ "$scheduled_restart" = 1 ] && [ -n "$scheduled_restart_cron" ]; then
 		log "App" "Set scheduled restart."
-		echo "$scheduled_restart_cron /etc/init.d/nikkic restart #nikkic scheduled restart" >> "/etc/crontabs/root"
+		if [ -x "$SAFE_RESTART_BIN" ]; then
+			echo "$scheduled_restart_cron $SAFE_RESTART_BIN run #nikkic scheduled restart" >> "/etc/crontabs/root"
+		else
+			echo "$scheduled_restart_cron /etc/init.d/nikkic restart #nikkic scheduled restart" >> "/etc/crontabs/root"
+		fi
 	fi
 	## add log scheduled clear cron if needed
 	if [ "$log_scheduled_clear" = 1 ] && [ -n "$log_scheduled_clear_cron" ]; then
@@ -540,14 +582,26 @@ clear_logs() {
 		log_scheduled_clear_size_limit_in_bytes=$((log_scheduled_clear_size_limit * 1024 * 1024 * 1024))
 		;;
 	esac
-	# clear logs
+	# clear logs (preserve last 200 lines in-place without replacing inode)
+	mkdir -p "$TEMP_DIR"
+	local tmp="$TEMP_DIR/clear_logs.$$.tmp"
 	if [ -f "$APP_LOG_PATH" ] && [ "$(wc -c < "$APP_LOG_PATH")" -ge "$log_scheduled_clear_size_limit_in_bytes" ]; then
-		echo -n > "$APP_LOG_PATH"
-		log "Log" "App log is cleared due to scheduled clear and exceeding size limits."
+		if tail -n 200 "$APP_LOG_PATH" > "$tmp" 2> /dev/null; then
+			cat "$tmp" > "$APP_LOG_PATH"
+		else
+			: > "$APP_LOG_PATH"
+		fi
+		rm -f "$tmp"
+		log "Log" "App log is truncated to last 200 lines due to scheduled clear and exceeding size limits."
 	fi
 	if [ -f "$CORE_LOG_PATH" ] && [ "$(wc -c < "$CORE_LOG_PATH")" -ge "$log_scheduled_clear_size_limit_in_bytes" ]; then
-		echo -n > "$CORE_LOG_PATH"
-		log "Log" "Core log is cleared due to scheduled clear and exceeding size limits."
+		if tail -n 200 "$CORE_LOG_PATH" > "$tmp" 2> /dev/null; then
+			cat "$tmp" > "$CORE_LOG_PATH"
+		else
+			: > "$CORE_LOG_PATH"
+		fi
+		rm -f "$tmp"
+		log "Log" "Core log is truncated to last 200 lines due to scheduled clear and exceeding size limits."
 	fi
 }
 
